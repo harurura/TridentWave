@@ -388,6 +388,7 @@ const PAPER_UI = {
   tilt: [-2.2, 1.2, -1.0],   // カードの傾き(度)
   tape: ["rgba(255,213,128,0.75)", "rgba(168,214,240,0.75)", "rgba(255,180,190,0.75)"],
   pop: 0.32, popStep: 0.07,  // 出てくる速さ(秒)と、1枚ごとの遅れ
+  cardText: 15, cardLH: 20,  // カードの説明文の文字の大きさと行の間隔(px)
 };
 let lvlOpen = 0, uiBg = null, uiBgState = "";
 function uiFont(size, weight = "bold") { ctx.font = `${weight} ${size}px ${UI_FONT}`; }
@@ -2292,7 +2293,7 @@ function drawBombStock() {
   ctx.textAlign = "left";
 }
 
-function cardRect(i) { const w = 250, h = 188 + CARD_ART.size, gap = 22, x0 = (W - (w * 3 + gap * 2)) / 2; return { x: x0 + i * (w + gap), y: 160, w, h }; }
+function cardRect(i) { const w = 250, h = CARD_ART.size + 108 + 5 * PAPER_UI.cardLH, gap = 22, x0 = (W - (w * 3 + gap * 2)) / 2; return { x: x0 + i * (w + gap), y: 160, w, h }; }
 
 function drawLevelUp() {
   uiBackdrop();
@@ -2318,13 +2319,13 @@ function drawLevelUp() {
   });
   if (tut) {
     ctx.textAlign = "center"; uiFont(15);
-    outlinedText("カードは 武装4種類・強化4種類 まで持てます。何を選ぶかで戦い方が変わる!", W / 2, 470, "#ffd740", 5);
+    outlinedText("カードは 武装4種類・強化4種類 まで持てます。何を選ぶかで戦い方が変わる!", W / 2, 484, "#ffd740", 5);
   }
 }
 function drawPaperCard(c, i, w, h, hover) {   // (0,0)を左上にしたカード1枚
   const U = PAPER_UI, tag = U.tag[c.type], evo = c.type === "evolve";
   const ny = 58 + CARD_ART.size;            // 名前の高さ(絵の下)
-  const LH = 18, base = ny + (evo ? 56 : 34);   // 説明文の行の間隔と、1行目の高さ
+  const LH = U.cardLH, TS = U.cardText, base = ny + (evo ? 22 + 2 * LH : 16 + LH);   // 説明文の行の間隔と、1行目の高さ
   // 影
   ctx.fillStyle = `rgba(20,10,0,${hover ? 0.45 : 0.32})`; roundRectPath(hover ? 6 : 4, hover ? 10 : 6, w, h, 10); ctx.fill();
   // 紙
@@ -2356,25 +2357,79 @@ function drawPaperCard(c, i, w, h, hover) {   // (0,0)を左上にしたカー�
   // 名前
   ctx.textAlign = "center"; ctx.fillStyle = U.ink; fitUiFont(c.name, w - 24, 22); ctx.fillText(c.name, w / 2, ny);
   ctx.fillStyle = tag; ctx.fillRect(w / 2 - 30, ny + 8, 60, 3);   // 名前の下線
-  uiFont(13, "normal"); ctx.fillStyle = U.ink;
+  uiFont(TS, "normal"); ctx.fillStyle = U.ink;
   if (evo) {
-    uiFont(13); ctx.fillStyle = "#a07000"; ctx.fillText(`${CARD[c.evo.from].name} + ${CARD[c.evo.with].name}`, w / 2, base - LH);
-    uiFont(13, "normal"); ctx.fillStyle = U.ink; wrapText(c.desc(), w / 2, base, w - 28, LH);
+    uiFont(TS - 1); ctx.fillStyle = "#a07000"; ctx.fillText(`${CARD[c.evo.from].name} + ${CARD[c.evo.with].name}`, w / 2, base - LH);
+    uiFont(TS, "normal"); ctx.fillStyle = U.ink; wrapText(c.desc(), w / 2, base, w - 24, LH);
     return;
   }
-  let y = wrapText(c.desc(), w / 2, base, w - 28, LH);
-  if (c.type === "weapon" && L > 0) { ctx.fillStyle = "#b8601a"; y = wrapText("Lvアップ: " + c.up, w / 2, y, w - 28, LH); }
+  let y = wrapText(c.desc(), w / 2, base, w - 24, LH);
+  if (c.type === "weapon" && L > 0) { ctx.fillStyle = "#b8601a"; y = wrapText("Lvアップ: " + c.up, w / 2, y, w - 24, LH); }
   const hint = EVOLUTIONS.find(v => !S.evolved[v.from] && ((c.id === v.with && lv(v.from) > 0) || (c.id === v.from && lv(v.with) > 0)));
-  if (hint) { ctx.fillStyle = "#a07000"; uiFont(12); wrapText(`★両方Lv5で「${hint.name}」に進化`, w / 2, Math.max(y, base + LH * Math.floor((h - 16 - base) / LH)), w - 20, LH); }
+  if (hint) {   // 進化のヒントはカードのいちばん下の行にそろえる
+    ctx.fillStyle = "#a07000"; uiFont(TS - 2);
+    const t = `★両方Lv5で「${hint.name}」に進化`, n = wrapLines(t, w - 20).length;
+    wrapText(t, w / 2, Math.max(y, base + LH * (Math.floor((h - 16 - base) / LH) - n + 1)), w - 20, LH);
+  }
 }
 
-function wrapText(text, cx, y, maxW, lh) {
-  let line = "";
-  for (const ch of text) {
-    if (ctx.measureText(line + ch).width > maxW) { ctx.fillText(line, cx, y); line = ch; y += lh; }
-    else line += ch;
+// ---- 日本語の改行 ----
+// 単語(文節)の切れ目で改行し、行頭に「、。」や助詞が来ないようにする。行の長さもなるべくそろえる
+const JA_SEG = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter("ja", { granularity: "word" }) : null;
+const NO_LINE_START = "、。,.)」』】!?ー~%…・ぁぃぅぇぉゃゅょっァィゥェォャュョッ";
+const NO_LINE_END = "「『【(+-×★";
+function textChunks(text) {   // 改行してよい切れ目で区切った かたまり の一覧
+  const segs = JA_SEG ? [...JA_SEG.segment(text)].map(s => s.segment) : [...text];
+  const out = [];
+  for (const s of segs) {
+    const prev = out[out.length - 1];
+    const glue = prev !== undefined && (
+      NO_LINE_START.includes(s[0]) ||                 // 行頭に来てはいけない文字
+      /^[ぁ-ゖ]+$/.test(s) ||                         // ひらがなだけ(助詞・送りがな)は前にくっつける
+      NO_LINE_END.includes(prev[prev.length - 1]) ||  // 行末に来てはいけない文字
+      /[0-9A-Za-z.]$/.test(prev) && /^[0-9A-Za-z.%]/.test(s) ||   // 数字や英字の途中
+      /^[\u4e00-\u9fff]$/.test(prev) ||               // 「全」「子」など漢字1文字は次とくっつける(全/武器 で切らない)
+      /[ァ-ヺー]$/.test(prev) && /^[ァ-ヺー]/.test(s));   // カタカナ語の途中(クラス/ター で切らない)
+    if (glue) out[out.length - 1] += s; else out.push(s);
   }
-  if (line) { ctx.fillText(line, cx, y); y += lh; }
+  return out;
+}
+function greedyLines(chunks, maxW) {
+  const lines = []; let line = "";
+  for (const c of chunks) {
+    if (line && ctx.measureText(line + c).width > maxW) { lines.push(line.replace(/\s+$/, "")); line = c.replace(/^\s+/, ""); }
+    else line += c;
+    while (ctx.measureText(line).width > maxW && line.length > 1) {   // 1つのかたまりが長すぎるときだけ文字で切る
+      let k = line.length - 1; while (k > 1 && ctx.measureText(line.slice(0, k)).width > maxW) k--;
+      lines.push(line.slice(0, k)); line = line.slice(k);
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+function wrapLines(text, maxW) {   // 今の ctx.font で、maxW に収まるように行に分ける
+  const chunks = textChunks(text), best = greedyLines(chunks, maxW);
+  if (best.length < 2) return best;
+  // 「、」「。」「・」の後ろで切って同じ行数に収まるなら、それを使う(意味の切れ目で改行する)
+  const clauses = text.match(/[^、。・]+[、。・]?/g) || [text];
+  if (clauses.length > 1) {
+    const byClause = [];
+    for (const cl of clauses) {
+      const last = byClause[byClause.length - 1];
+      if (last !== undefined && ctx.measureText(last + cl).width <= maxW) byClause[byClause.length - 1] += cl;
+      else byClause.push(...(ctx.measureText(cl).width <= maxW ? [cl] : wrapLines(cl, maxW)));
+    }
+    if (byClause.length <= best.length) return byClause;
+  }
+  let lo = maxW * 0.4, hi = maxW, res = best;   // 行数を増やさずに、いちばん狭くできる幅を探す(行の長さがそろう)
+  while (hi - lo > 1) {
+    const mid = (lo + hi) / 2, t = greedyLines(chunks, mid);
+    if (t.length <= best.length) { hi = mid; res = t; } else lo = mid;
+  }
+  return res;
+}
+function wrapText(text, cx, y, maxW, lh) {
+  for (const l of wrapLines(text, maxW)) { ctx.fillText(l, cx, y); y += lh; }
   return y;
 }
 
