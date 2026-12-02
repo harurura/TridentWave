@@ -55,6 +55,64 @@ no text, no letters, no numbers. Square 1:1 image.
 This is the evolved, more powerful version: add gold trim and small gold sparkles.
 ```
 
+## 4枚まとめて作る(使用回数の節約)
+
+Gemini の画像生成には使用回数の上限があるので、**1回で4枚を 2×2 のマス目に描いてもらう** と節約できます。道具がマス目を切り分けて、1枚ずつのPNGにします。
+
+### 指示文
+
+`【1】`〜`【4】` に、下の表の英文(Subject)を入れます。
+
+```text
+Create a sheet of 4 game item icons for a toy-themed tower defense shooter,
+arranged in a 2x2 grid (2 columns, 2 rows).
+Each icon sits alone in the center of its own quarter of the image, with wide empty white space around it.
+Icons must not touch or overlap each other or the edges of the image.
+No grid lines, no borders, no dividing lines, no labels.
+
+Top-left: 【1】
+Top-right: 【2】
+Bottom-left: 【3】
+Bottom-right: 【4】
+
+Style (same for all 4 icons): match the attached reference images exactly — chunky cartoon toy look,
+thick dark navy outline around the whole silhouette, flat colors with simple glossy highlights,
+small rivets, rounded friendly shapes.
+Flat 2D drawing seen straight from the side or the front, like a sticker or a game icon:
+no perspective, no 3/4 angle, no isometric view, no depth, minimal shading.
+Each icon fills about 70% of its quarter.
+Plain solid pure white background (#FFFFFF). No ground shadow, no gradient, no frame,
+no text, no letters, no numbers. Square 1:1 image.
+```
+
+- 空けるマスは `Bottom-right: leave this quarter completely empty.` のように書きます。右下には Gemini のマークが入るので、空けるなら右下がおすすめです。
+- 進化カードのときは、最後に `These are evolved, more powerful versions: add gold trim and small gold sparkles.` を足し、元になる武装のカード画像(`assets/cards/` の4枚)をお手本に添付します。
+
+### ファイル名と変換
+
+**左上 → 右上 → 左下 → 右下 の順に id を `+` でつないだ名前** で保存します。空けたマスは `_` にするか、最後なら省略します。
+
+```bash
+python3 tools/card_cutout.py geminicards/pierce+caliber+boom+bounce.jpeg
+```
+
+```bash
+python3 tools/card_cutout.py geminicards/armor+heal+bombup.jpeg
+```
+
+- マスの数は id の数から決めます(4つまで 2×2、9つまで 3×3)。違う並びのときは `--grid 3x2`(列x行)で指定します。
+- 絵がマスの線を少しはみ出していても、つながった絵の中心があるマスに振り分けるので切れません。
+- 絵が見つからないマスや、id のないマスに絵があったときは知らせます。
+
+### 残りの組み分け(案)
+
+| 回 | 左上 | 右上 | 左下 | 右下 |
+|---|---|---|---|---|
+| 1 | `pierce` | `caliber` | `boom` | `bounce` |
+| 2 | `armor` | `heal` | `bombup` | (空ける) |
+| 3 | `cluster` | `aaBattery` | `heavy` | `leapMine` |
+| 4 | `storm` | `counter` | `gravity` | `bounty` |
+
 ## カードごとの絵の内容
 
 ### 武装(オレンジのタグ)

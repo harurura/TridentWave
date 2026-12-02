@@ -5,13 +5,20 @@ Nano Banana などで「単色の背景」で作った絵から背景を抜き�
 
 使い方(Pillow が必要: pip install pillow)
   python3 tools/card_cutout.py 元の絵.png --id ground
-  python3 tools/card_cutout.py art_src/cards/*.png        # ファイル名(拡張子なし)をidとして使う
+  python3 tools/card_cutout.py geminicards/*.jpeg          # ファイル名(拡張子なし)をidとして使う
+
+何枚かをマス目に並べた絵(シート)も切り分けられます。
+  ファイル名を、左上から右へ順に id を + でつないだ名前にします。空けたマスは _ にします。
+  例: pierce+caliber+boom+bounce.jpeg   → 2×2 の4枚
+      armor+heal+bombup.jpeg            → 2×2 の3枚(右下は空き)
+  マスの数は id の数から決めます(4つまで 2×2、9つまで 3×3)。--grid 3x2 のように指定もできます。
 
 しくみ
   画像のふちから、背景の色に近い部分を塗りつぶすように広げて透明にします。
   絵に太い輪郭線があれば、輪郭の内側の白などは消えません。
 """
 import argparse
+import math
 import os
 import sys
 from collections import deque
@@ -63,7 +70,8 @@ def drop_corner_marks(im, corner=0.15):
                     px[x, y] = (0, 0, 0, 0)
 
 
-def cutout(src, tol, soft):
+def remove_background(src, tol, soft):
+    """背景を透明にした絵(元の大きさを WORK まで縮めたもの)と、背景の色を返す"""
     im = Image.open(src).convert("RGBA")
     if max(im.size) > WORK:   # 大きい絵は先に縮めて速くする(仕上がりは256pxなので十分)
         k = WORK / max(im.size)
@@ -102,6 +110,11 @@ def cutout(src, tol, soft):
             px[x, y] = (*rgb, round(c[3] * a))
 
     drop_corner_marks(im)
+    return im, bg
+
+
+def square_icon(im):
+    """絵のまわりの余白をそろえて、SIZE×SIZE の正方形にする"""
     box = im.getbbox()
     if not box:
         raise ValueError("全部が背景として消えました。--tol を小さくしてください")
@@ -109,13 +122,50 @@ def cutout(src, tol, soft):
     side = round(max(im.size) / (1 - MARGIN * 2))
     canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     canvas.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
-    return canvas.resize((SIZE, SIZE), Image.LANCZOS), bg
+    return canvas.resize((SIZE, SIZE), Image.LANCZOS)
+
+
+def split_sheet(im, cols, rows, min_area=40):
+    """マス目に並んだ絵を、マスごとの絵に分ける。
+    つながっている かたまり ごとに、その中心があるマスへ振り分ける(マスの線をはみ出した絵も切れない)"""
+    w, h = im.size
+    alpha = im.getchannel("A").tobytes()
+    label = [0] * (w * h)   # 0: 背景、それ以外: 振り分けたマスの番号 + 1
+    cells = [bytearray(w * h) for _ in range(cols * rows)]
+    for start in range(w * h):
+        if alpha[start] == 0 or label[start]:
+            continue
+        blob, q = [], deque([start])
+        label[start] = -1
+        while q:
+            i = q.popleft()
+            blob.append(i)
+            x, y = i % w, i // w
+            for j in ((i - 1) if x > 0 else -1, (i + 1) if x < w - 1 else -1, (i - w) if y > 0 else -1, (i + w) if y < h - 1 else -1):
+                if j >= 0 and alpha[j] and not label[j]:
+                    label[j] = -1
+                    q.append(j)
+        if len(blob) < min_area:   # ごく小さなゴミは捨てる
+            continue
+        cx = sum(i % w for i in blob) / len(blob)
+        cy = sum(i // w for i in blob) / len(blob)
+        cell = min(rows - 1, int(cy * rows / h)) * cols + min(cols - 1, int(cx * cols / w))
+        mask = cells[cell]
+        for i in blob:
+            mask[i] = 255
+    out = []
+    for mask in cells:
+        part = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        part.paste(im, (0, 0), Image.frombytes("L", (w, h), bytes(mask)))
+        out.append(part if part.getbbox() else None)
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser(description="カードの絵の背景を抜いて 256×256 のPNGにする")
     ap.add_argument("files", nargs="+", help="元の絵")
     ap.add_argument("--id", help="カードのid(1枚だけ渡すとき。省略するとファイル名)")
+    ap.add_argument("--grid", help="マス目の数を 列x行 で指定(例: 3x2)。省略すると id の数から決める")
     ap.add_argument("--tol", type=float, default=40, help="背景とみなす色の近さ(大きいほどよく消える。初期値40)")
     ap.add_argument("--soft", type=float, default=50, help="ふちを半透明にする幅(初期値50)")
     ap.add_argument("--out-dir", default=OUT_DIR, help="保存先(初期値 assets/cards)")
@@ -123,12 +173,37 @@ def main():
     if args.id and len(args.files) > 1:
         sys.exit("--id は1枚だけ渡すときに使います")
     os.makedirs(args.out_dir, exist_ok=True)
-    for f in args.files:
-        cid = args.id or os.path.splitext(os.path.basename(f))[0]
-        out, bg = cutout(f, args.tol, args.soft)
+
+    def save(icon, cid, f):
         dst = os.path.normpath(os.path.join(args.out_dir, cid + ".png"))
-        out.save(dst)
-        print(f"{f} → {dst}(背景の色 {bg})")
+        square_icon(icon).save(dst)
+        print(f"{f} → {dst}")
+
+    for f in args.files:
+        name = args.id or os.path.splitext(os.path.basename(f))[0]
+        ids = name.split("+")
+        im, bg = remove_background(f, args.tol, args.soft)
+        if len(ids) == 1:
+            save(im, ids[0], f)
+            continue
+        if args.grid:
+            cols, rows = (int(v) for v in args.grid.lower().split("x"))
+        else:
+            cols = math.ceil(math.sqrt(len(ids)))
+            rows = math.ceil(len(ids) / cols)
+        if len(ids) > cols * rows:
+            sys.exit(f"{f}: id が {len(ids)} 個ありますが、マスは {cols}×{rows} しかありません")
+        parts = split_sheet(im, cols, rows)
+        for n, cid in enumerate(ids):
+            if cid in ("", "_"):
+                continue
+            if parts[n] is None:
+                print(f"{f}: {n + 1}番目のマス({cid})に絵が見つかりませんでした", file=sys.stderr)
+                continue
+            save(parts[n], cid, f"{f} の {n + 1}番目")
+        for n in range(len(ids), cols * rows):   # id のない残りのマスに絵があれば知らせる
+            if parts[n] is not None:
+                print(f"{f}: {n + 1}番目のマスにも絵がありますが、id がないので保存しませんでした", file=sys.stderr)
 
 
 if __name__ == "__main__":
