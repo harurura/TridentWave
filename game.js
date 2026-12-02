@@ -363,6 +363,22 @@ const EVO_OF = Object.fromEntries(EVOLUTIONS.map(v => [v.from, v]));
 const CARD = Object.fromEntries(CARDS.map(c => [c.id, c]));
 const TYPE_LABEL = { weapon: "武装", passive: "強化", filler: "補充", evolve: "★進化" };
 const TYPE_COLOR = { weapon: "#ffb74d", passive: "#90caf9", filler: "#a5d6a7", evolve: "#ffd740" };
+// ---- カードの絵(なければ仮のマーク) ----
+const CARD_IMG = Object.fromEntries([...CARDS.map(c => c.id), ...EVOLUTIONS.map(v => v.id)].map(id => {
+  const im = new Image(); im.onload = () => { im.ok = true; }; im.src = `${CARD_ART.dir}${id}.png`; return [id, im];
+}));
+function drawCardIcon(c, cx, cy, size) {   // c はカード(進化は c.evo を持つ)。cx,cy は絵の中心
+  const im = CARD_IMG[c.evo ? c.evo.id : c.id];
+  if (im && im.ok) { ctx.drawImage(im, cx - size / 2, cy - size / 2, size, size); return; }
+  const r = size * 0.42;   // 仮のマーク
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = PAPER_UI.tag[c.type]; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = PAPER_UI.line; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx - r * 0.3, cy - r * 0.35, r * 0.28, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255,255,255,0.35)"; ctx.fill();
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; uiFont(Math.round(r * 1.05)); ctx.fillStyle = "#fff";
+  ctx.fillText(c.name[0], cx, cy + 1); ctx.textBaseline = "alphabetic";
+}
 // ---- 紙のUI(カード選択・結果画面・ヒント類の共通の見た目) ----
 const UI_FONT = '"Hiragino Maru Gothic ProN", "Zen Maru Gothic", "Yu Gothic UI", "Meiryo", sans-serif';   // 丸ゴシックがあれば使う
 const PAPER_UI = {
@@ -2276,7 +2292,7 @@ function drawBombStock() {
   ctx.textAlign = "left";
 }
 
-function cardRect(i) { const w = 250, h = 190, gap = 22, x0 = (W - (w * 3 + gap * 2)) / 2; return { x: x0 + i * (w + gap), y: 170, w, h }; }
+function cardRect(i) { const w = 250, h = 188 + CARD_ART.size, gap = 22, x0 = (W - (w * 3 + gap * 2)) / 2; return { x: x0 + i * (w + gap), y: 160, w, h }; }
 
 function drawLevelUp() {
   uiBackdrop();
@@ -2302,7 +2318,7 @@ function drawLevelUp() {
   });
   if (tut) {
     ctx.textAlign = "center"; uiFont(15);
-    outlinedText("カードは 武装4種類・強化4種類 まで持てます。何を選ぶかで戦い方が変わる!", W / 2, 404, "#ffd740", 5);
+    outlinedText("カードは 武装4種類・強化4種類 まで持てます。何を選ぶかで戦い方が変わる!", W / 2, 470, "#ffd740", 5);
   }
 }
 function drawPaperCard(c, i, w, h, hover) {   // (0,0)を左上にしたカード1枚
@@ -2314,7 +2330,7 @@ function drawPaperCard(c, i, w, h, hover) {   // (0,0)を左上にしたカー�
   ctx.fillStyle = evo ? U.evoPaper : hover ? U.paperHover : U.paper; ctx.fill();
   ctx.save(); ctx.clip();   // 紙の罫線(ノート風)
   ctx.strokeStyle = evo ? "rgba(217,164,0,0.18)" : "rgba(120,160,200,0.16)"; ctx.lineWidth = 1;
-  for (let y = 62; y < h; y += 20) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
+  for (let y = 136; y < h; y += 20) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
   ctx.restore();
   ctx.lineWidth = 3.5; ctx.strokeStyle = U.line; roundRectPath(0, 0, w, h, 10); ctx.stroke();
   // マスキングテープ
@@ -2332,16 +2348,19 @@ function drawPaperCard(c, i, w, h, hover) {   // (0,0)を左上にしたカー�
     if (L === 0) { uiFont(13); ctx.fillStyle = "#e53935"; ctx.fillText("NEW!", w - 12, 29); }
     else { uiFont(12); ctx.fillStyle = U.sub; ctx.fillText(`Lv ${L} → ${L + 1}`, w - 12, 29); }
   }
+  // 絵
+  drawCardIcon(c, w / 2, 38 + CARD_ART.size / 2, CARD_ART.size);
   // 名前
-  ctx.textAlign = "center"; ctx.fillStyle = U.ink; fitUiFont(c.name, w - 24, 22); ctx.fillText(c.name, w / 2, 64);
-  ctx.fillStyle = tag; ctx.fillRect(w / 2 - 30, 72, 60, 3);   // 名前の下線
+  const ny = 58 + CARD_ART.size;   // 名前の高さ(絵の下)
+  ctx.textAlign = "center"; ctx.fillStyle = U.ink; fitUiFont(c.name, w - 24, 22); ctx.fillText(c.name, w / 2, ny);
+  ctx.fillStyle = tag; ctx.fillRect(w / 2 - 30, ny + 8, 60, 3);   // 名前の下線
   uiFont(13, "normal"); ctx.fillStyle = U.ink;
   if (evo) {
-    uiFont(13); ctx.fillStyle = "#a07000"; ctx.fillText(`${CARD[c.evo.from].name} + ${CARD[c.evo.with].name}`, w / 2, 96);
-    uiFont(13, "normal"); ctx.fillStyle = U.ink; wrapText(c.desc(), w / 2, 120, w - 28, 18);
+    uiFont(13); ctx.fillStyle = "#a07000"; ctx.fillText(`${CARD[c.evo.from].name} + ${CARD[c.evo.with].name}`, w / 2, ny + 32);
+    uiFont(13, "normal"); ctx.fillStyle = U.ink; wrapText(c.desc(), w / 2, ny + 56, w - 28, 18);
     return;
   }
-  let y = wrapText(c.desc(), w / 2, 98, w - 28, 18);
+  let y = wrapText(c.desc(), w / 2, ny + 34, w - 28, 18);
   if (c.type === "weapon" && L > 0) { ctx.fillStyle = "#b8601a"; y = wrapText("Lvアップ: " + c.up, w / 2, y + 6, w - 28, 18); }
   const hint = EVOLUTIONS.find(v => !S.evolved[v.from] && ((c.id === v.with && lv(v.from) > 0) || (c.id === v.from && lv(v.with) > 0)));
   if (hint) { ctx.fillStyle = "#a07000"; uiFont(12); wrapText(`★両方Lv5で「${hint.name}」に進化`, w / 2, Math.max(y + 6, h - 20), w - 20, 16); }

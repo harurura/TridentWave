@@ -172,6 +172,7 @@ index.html?mode=short
 | `game.js` | ゲーム本体 |
 | `style.css` | ページの見た目 |
 | `assets/` | 画像とBGM |
+| `tools/` | 制作用の道具(カードの絵の背景を抜く `card_cutout.py`、作り方 `CARD_ART.md`) |
 
 ### バランス調整
 
@@ -188,6 +189,7 @@ index.html?mode=short
 | `HEAT` | 熱量の上がり方・下がり方と効果 |
 | `SCORE` | スコアとボーナス |
 | `LEVEL` | レベルアップに必要な経験値 |
+| `CARD_ART` | カードの絵の置き場所と大きさ(`assets/cards/<カードのid>.png`。ない絵は仮のマーク) |
 | `BGM` / `INTRO` / `OUTRO` | BGMの音量、スタート演出・クリア演出の速さ |
 | `RANKING` / `EVENT` | ランキングの人数、放置でタイトルに戻るまでの秒数 |
 
