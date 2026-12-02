@@ -1625,11 +1625,25 @@ function idleNote() {   // 放置されているとき、タイトルへ戻る�
 // ============================================================
 //  終了画面(結果・ビルド・ランキング・ボタン)
 // ============================================================
-const RANK_KEY = `tridentwave_ranking_v1_${MODE}`;   // 10分モードと5分モードで別々に記録
+const RANK_KEY = `tridentwave_ranking_v${RANKING.season}_${MODE}`;   // 10分モードと5分モードで別々に記録(season ごとにも別)
 function loadRanking() {
   try { const a = JSON.parse(localStorage.getItem(RANK_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
 }
 function saveRanking(list) { try { localStorage.setItem(RANK_KEY, JSON.stringify(list)); } catch (e) {} }
+// ---- ランキングのリセット: index.html?reset=ranking を開くと、確認してから今のランキングを消す ----
+(function resetRankingFromUrl() {
+  let q; try { q = new URLSearchParams(location.search); } catch (e) { return; }
+  if (q.get("reset") !== "ranking") return;
+  const list = loadRanking(), top = list[0];
+  const msg = list.length
+    ? `ランキング(${MODES[MODE].label}・${list.length}件、1位: ${top.name} ${Number(top.score).toLocaleString()}点)を消します。\n元に戻せません。よろしいですか?`
+    : "ランキングは空です。";
+  if (list.length && confirm(msg)) { try { localStorage.removeItem(RANK_KEY); } catch (e) {} alert("ランキングを消しました。"); }
+  else if (!list.length) alert(msg);
+  q.delete("reset");   // 再読み込みでもう一度聞かれないよう、URLから指定を外す
+  const rest = q.toString();
+  history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+})();
 
 function buildList() {   // 持っているカード(武装→強化の順)
   return ["weapon", "passive"].flatMap(type => ownedOf(type).map(c => ({ id: c.id, type, name: c.name, lv: lv(c.id), evo: S.evolved[c.id] ? EVO_OF[c.id].name : null })));
