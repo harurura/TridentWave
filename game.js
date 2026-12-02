@@ -2323,6 +2323,8 @@ function drawLevelUp() {
 }
 function drawPaperCard(c, i, w, h, hover) {   // (0,0)を左上にしたカード1枚
   const U = PAPER_UI, tag = U.tag[c.type], evo = c.type === "evolve";
+  const ny = 58 + CARD_ART.size;            // 名前の高さ(絵の下)
+  const LH = 18, base = ny + (evo ? 56 : 34);   // 説明文の行の間隔と、1行目の高さ
   // 影
   ctx.fillStyle = `rgba(20,10,0,${hover ? 0.45 : 0.32})`; roundRectPath(hover ? 6 : 4, hover ? 10 : 6, w, h, 10); ctx.fill();
   // 紙
@@ -2330,7 +2332,8 @@ function drawPaperCard(c, i, w, h, hover) {   // (0,0)を左上にしたカー�
   ctx.fillStyle = evo ? U.evoPaper : hover ? U.paperHover : U.paper; ctx.fill();
   ctx.save(); ctx.clip();   // 紙の罫線(ノート風)
   ctx.strokeStyle = evo ? "rgba(217,164,0,0.18)" : "rgba(120,160,200,0.16)"; ctx.lineWidth = 1;
-  for (let y = 136; y < h; y += 20) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
+  let ry = base + 4; while (ry - LH > ny + 14) ry -= LH;   // 罫線は説明文の各行のすぐ下に引く(文字を横切らない)
+  for (; ry < h; ry += LH) { ctx.beginPath(); ctx.moveTo(0, ry + 0.5); ctx.lineTo(w, ry + 0.5); ctx.stroke(); }
   ctx.restore();
   ctx.lineWidth = 3.5; ctx.strokeStyle = U.line; roundRectPath(0, 0, w, h, 10); ctx.stroke();
   // マスキングテープ
@@ -2351,19 +2354,18 @@ function drawPaperCard(c, i, w, h, hover) {   // (0,0)を左上にしたカー�
   // 絵
   drawCardIcon(c, w / 2, 38 + CARD_ART.size / 2, CARD_ART.size);
   // 名前
-  const ny = 58 + CARD_ART.size;   // 名前の高さ(絵の下)
   ctx.textAlign = "center"; ctx.fillStyle = U.ink; fitUiFont(c.name, w - 24, 22); ctx.fillText(c.name, w / 2, ny);
   ctx.fillStyle = tag; ctx.fillRect(w / 2 - 30, ny + 8, 60, 3);   // 名前の下線
   uiFont(13, "normal"); ctx.fillStyle = U.ink;
   if (evo) {
-    uiFont(13); ctx.fillStyle = "#a07000"; ctx.fillText(`${CARD[c.evo.from].name} + ${CARD[c.evo.with].name}`, w / 2, ny + 32);
-    uiFont(13, "normal"); ctx.fillStyle = U.ink; wrapText(c.desc(), w / 2, ny + 56, w - 28, 18);
+    uiFont(13); ctx.fillStyle = "#a07000"; ctx.fillText(`${CARD[c.evo.from].name} + ${CARD[c.evo.with].name}`, w / 2, base - LH);
+    uiFont(13, "normal"); ctx.fillStyle = U.ink; wrapText(c.desc(), w / 2, base, w - 28, LH);
     return;
   }
-  let y = wrapText(c.desc(), w / 2, ny + 34, w - 28, 18);
-  if (c.type === "weapon" && L > 0) { ctx.fillStyle = "#b8601a"; y = wrapText("Lvアップ: " + c.up, w / 2, y + 6, w - 28, 18); }
+  let y = wrapText(c.desc(), w / 2, base, w - 28, LH);
+  if (c.type === "weapon" && L > 0) { ctx.fillStyle = "#b8601a"; y = wrapText("Lvアップ: " + c.up, w / 2, y, w - 28, LH); }
   const hint = EVOLUTIONS.find(v => !S.evolved[v.from] && ((c.id === v.with && lv(v.from) > 0) || (c.id === v.from && lv(v.with) > 0)));
-  if (hint) { ctx.fillStyle = "#a07000"; uiFont(12); wrapText(`★両方Lv5で「${hint.name}」に進化`, w / 2, Math.max(y + 6, h - 20), w - 20, 16); }
+  if (hint) { ctx.fillStyle = "#a07000"; uiFont(12); wrapText(`★両方Lv5で「${hint.name}」に進化`, w / 2, Math.max(y, base + LH * Math.floor((h - 16 - base) / LH)), w - 20, LH); }
 }
 
 function wrapText(text, cx, y, maxW, lh) {
