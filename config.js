@@ -256,7 +256,7 @@ const CARDS = [
 const ENEMY = {
   grunt:   { name: "歩兵",     hp: 1,   speed: 42,  r: 14, color: "#e05a5a", dmg: 8,  xp: 1,   kind: "ground", from: 0 },
   runner:  { name: "突撃兵",   hp: 1,   speed: 115, r: 11, color: "#f2a33a", dmg: 6,  xp: 1,   kind: "ground", from: 25 },
-  bat:     { name: "コウモリ", hp: 1,   speed: 70,  r: 11, color: "#b86bff", dmg: 5,  xp: 1,   kind: "side",   from: 15 },
+  bat:     { name: "ドローン", hp: 1,   speed: 70,  r: 11, color: "#b86bff", dmg: 5,  xp: 1,   kind: "side",   from: 15 },
   diver:   { name: "降下兵",   hp: 2,   speed: 55,  r: 13, color: "#4fc3f7", dmg: 8,  xp: 2,   kind: "air",    from: 0 },
   brute:   { name: "重装兵",   hp: 8,   speed: 24,  r: 22, color: "#8d6e63", dmg: 20, xp: 5,   kind: "ground", from: 60 },
   spitter: { name: "砲撃手",   hp: 3,   speed: 40,  r: 15, color: "#66bb6a", dmg: 0,  xp: 4,   kind: "hover",  from: 90 },
