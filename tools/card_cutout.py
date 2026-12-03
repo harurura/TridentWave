@@ -125,31 +125,50 @@ def square_icon(im):
     return canvas.resize((SIZE, SIZE), Image.LANCZOS)
 
 
-def split_sheet(im, cols, rows, min_area=40):
+def split_sheet(im, cols, rows, min_area=40, main_ratio=0.05):
     """マス目に並んだ絵を、マスごとの絵に分ける。
-    つながっている かたまり ごとに、その中心があるマスへ振り分ける(マスの線をはみ出した絵も切れない)"""
+    大きな かたまり は中心があるマスへ、火花などの小さな かたまり は一番近い大きな かたまり と同じマスへ振り分ける
+    (マスの線をはみ出した絵も、隣の絵から飛んだ火花も、正しいマスに入る)"""
     w, h = im.size
     alpha = im.getchannel("A").tobytes()
-    label = [0] * (w * h)   # 0: 背景、それ以外: 振り分けたマスの番号 + 1
-    cells = [bytearray(w * h) for _ in range(cols * rows)]
+    seen = bytearray(w * h)
+    blobs = []   # (画素の一覧, 中心x, 中心y, 外枠)
     for start in range(w * h):
-        if alpha[start] == 0 or label[start]:
+        if alpha[start] == 0 or seen[start]:
             continue
         blob, q = [], deque([start])
-        label[start] = -1
+        seen[start] = 1
         while q:
             i = q.popleft()
             blob.append(i)
             x, y = i % w, i // w
             for j in ((i - 1) if x > 0 else -1, (i + 1) if x < w - 1 else -1, (i - w) if y > 0 else -1, (i + w) if y < h - 1 else -1):
-                if j >= 0 and alpha[j] and not label[j]:
-                    label[j] = -1
+                if j >= 0 and alpha[j] and not seen[j]:
+                    seen[j] = 1
                     q.append(j)
         if len(blob) < min_area:   # ごく小さなゴミは捨てる
             continue
-        cx = sum(i % w for i in blob) / len(blob)
-        cy = sum(i // w for i in blob) / len(blob)
-        cell = min(rows - 1, int(cy * rows / h)) * cols + min(cols - 1, int(cx * cols / w))
+        xs = [i % w for i in blob]; ys = [i // w for i in blob]
+        blobs.append((blob, sum(xs) / len(xs), sum(ys) / len(ys), (min(xs), min(ys), max(xs), max(ys))))
+    if not blobs:
+        return [None] * (cols * rows)
+    biggest = max(len(b[0]) for b in blobs)
+    mains = [b for b in blobs if len(b[0]) >= biggest * main_ratio]
+
+    def cell_of(cx, cy):
+        return min(rows - 1, int(cy * rows / h)) * cols + min(cols - 1, int(cx * cols / w))
+
+    def gap(cx, cy, box):   # 点から外枠までの距離
+        dx = max(box[0] - cx, 0, cx - box[2]); dy = max(box[1] - cy, 0, cy - box[3])
+        return (dx * dx + dy * dy) ** 0.5
+
+    cells = [bytearray(w * h) for _ in range(cols * rows)]
+    for blob, cx, cy, box in blobs:
+        if len(blob) >= biggest * main_ratio:
+            cell = cell_of(cx, cy)
+        else:
+            near = min(mains, key=lambda m: gap(cx, cy, m[3]))
+            cell = cell_of(near[1], near[2])
         mask = cells[cell]
         for i in blob:
             mask[i] = 255
