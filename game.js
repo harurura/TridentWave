@@ -1618,6 +1618,7 @@ function draw() {
 }
 
 function idleNote() {   // 放置されているとき、タイトルへ戻るまでの残り秒数
+  if (!(EVENT.idleToTitle > 0)) return "";
   const left = EVENT.idleToTitle - (performance.now() - lastInput) / 1000;
   return left < 10 ? `\n${Math.ceil(Math.max(0, left))}秒後にタイトルへ戻ります` : "";
 }
@@ -2550,7 +2551,7 @@ function loop(now) {
   if (state === "intro" && introTime() >= introEnd()) endIntro();   // 演出が終わったらチュートリアルへ
   if (state === "outro" && outroTime() >= outroEnd()) endOutro();   // クリア演出が終わったら結果画面へ
   if ((state === "over" || state === "clear") && prevState !== state) lastInput = now;   // 終了画面に入った時点から数える
-  if ((state === "over" || state === "clear") && now - lastInput > EVENT.idleToTitle * 1000) endAction(1);   // 放置されたらタイトルへ
+  if ((state === "over" || state === "clear") && EVENT.idleToTitle > 0 && now - lastInput > EVENT.idleToTitle * 1000) endAction(1);   // 放置されたらタイトルへ(0 なら戻らない)
   prevState = state;
   bgm.update(dt);
   draw();
