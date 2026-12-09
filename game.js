@@ -338,7 +338,7 @@ function introSound(it, i) {
 }
 
 function drawFront() {   // 手前の積み木(drawRoom と同じように段階の切り替えでゆっくり変える)
-  if (!frontOn || !ROOM.ready || !ROOM.frontBaked.length || state === "title" || state === "intro" || outroFalling()) return;
+  if (!frontOn || !ROOM.ready || !ROOM.frontBaked.length || onTitle() || state === "intro" || outroFalling()) return;
   const a = BG_ROOM.front.alpha, F = ROOM.frontBaked;
   if (ROOM.fade < 1 && ROOM.prev >= 0) {
     ctx.globalAlpha = a; ctx.drawImage(F[ROOM.prev], 0, 0);
@@ -349,7 +349,7 @@ function drawFront() {   // 手前の積み木(drawRoom と同じように段階
 
 function drawRoom() {   // 段階が変わったら、前の段階の絵からゆっくり切り替える
   const now = performance.now(), dt = Math.min(0.1, (now - (ROOM.last || now)) / 1000); ROOM.last = now;
-  const t = Math.min(ROOM.baked.length - 1, state === "title" ? 0 : currentTier());
+  const t = Math.min(ROOM.baked.length - 1, onTitle() ? 0 : currentTier());
   if (t !== ROOM.cur) { ROOM.prev = ROOM.cur; ROOM.cur = t; ROOM.fade = ROOM.prev < 0 || t < ROOM.prev ? 1 : 0; }
   ROOM.fade = Math.min(1, ROOM.fade + dt / BG_ROOM.fadeSec);
   if (ROOM.fade < 1) {
@@ -495,6 +495,12 @@ window.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   lastInput = performance.now();
   bgm.unlock();
+  if (state === "title" && ["arrowleft", "arrowright", "tab", "enter"].includes(k)) {   // タイトル: ←→ で選んで Enter
+    e.preventDefault();
+    if (k === "enter") titleAction(titleSel); else titleSel = 1 - titleSel;
+    return;
+  }
+  if (state === "ranking") { if (k === "enter" || k === "escape" || k === "backspace") { e.preventDefault(); state = "title"; } return; }
   if (state === "intro") { if (k === "enter" || k === "escape" || k === " ") { e.preventDefault(); endIntro(); } return; }   // 演出を飛ばす
   if (state === "outro") { if (k === "enter" || k === "escape" || k === " ") { e.preventDefault(); endOutro(); } return; }
   if (state === "over" || state === "clear") {   // 終了画面
@@ -519,7 +525,6 @@ window.addEventListener("keydown", e => {
   if (k === "g") PAPER.enabled = !PAPER.enabled;   // 紙風の表示を切り替え
   if (k === "f") frontOn = !frontOn;               // 手前の積み木を切り替え
   if ((k === " " || k === "b") && state === "play") { e.preventDefault(); useBomb(); }
-  if (k === "enter" && state === "title") startIntro();
 });
 
 // ============================================================
@@ -580,7 +585,7 @@ const bgm = {
     for (const a of Object.values(this.tracks)) a.play().then(() => { if (a !== this.tracks[this.cur]) a.pause(); }).catch(() => { this.unlocked = false; });
   },
   want() {   // 今鳴らすべき曲
-    if (state === "title" || state === "intro" || state === "outro" || state === "over" || state === "clear" || !S) return null;
+    if (onTitle() || state === "intro" || state === "outro" || state === "over" || state === "clear" || !S) return null;
     if (S.finalSpawned) return S.time >= S.finalAt + BGM.bossDelay ? "boss" : null;   // 咆哮のあと少し間を空けてボス曲
     return S.time >= FINAL.bossAt - BGM.stopBefore ? null : "main";                  // 大巨兵の少し前から静かに
   },
@@ -624,6 +629,7 @@ const sfx = {
 //  ゲーム状態
 // ============================================================
 let state = "title";
+function onTitle() { return state === "title" || state === "ranking"; }   // タイトルと、タイトルから開くランキング(ゲームの外の画面)
 let autoAim = false, debug = false;
 let S, enemies, bullets, ebullets, gems, items, particles, texts, mines, fx, choices, corpses = [];
 let spawnTimer, shake, lastTime = performance.now();
@@ -650,7 +656,8 @@ function startGame(withTutorial) {
 }
 
 function onClick() {
-  if (state === "title") { startIntro(); return; }                               // タイトルから: スタート演出 → チュートリアル
+  if (state === "title") { const i = titleButtonAt(mouse.x, mouse.y); if (i >= 0) titleAction(i); return; }   // タイトル: ボタンを押す
+  if (state === "ranking") { if (inRect(mouse, rankBackRect())) state = "title"; return; }
   if (state === "intro") { endIntro(); return; }                                 // 演出を飛ばす
   if (state === "outro") { endOutro(); return; }
   if (state === "over" || state === "clear") {   // 終了画面: ボタンを押す(名前の入力中なら入力欄に戻す)
@@ -1585,7 +1592,7 @@ function draw() {
 
   if (ROOM.ready) {   // 子ども部屋のジオラマ
     ctx.fillStyle = "#000"; ctx.fillRect(-20, -20, W + 40, H + 40);
-    if (state === "title" || state === "intro") drawIntro();   // タイトルは壁と床だけ → スタート演出
+    if (onTitle() || state === "intro") drawIntro();   // タイトル(とランキング)は壁と床だけ → スタート演出
     else if (outroFalling()) drawOutroStage();                 // クリア演出: パタパタ倒れる
     else drawRoom();
     const fg = ctx.createLinearGradient(0, GY, 0, H);   // 自機のまわり(地面より下)を少し暗くして見やすく
@@ -1603,14 +1610,15 @@ function draw() {
   ctx.fillStyle = "rgba(255,255,255,0.06)"; ctx.font = "bold 64px sans-serif"; ctx.textAlign = "center";
   ctx.fillText("◀", 50, GY - 40); ctx.fillText("▶", W - 50, GY - 40); ctx.fillText("▼", W / 2, 70);
 
-  if (state !== "title" && state !== "intro" && !outroFalling()) drawWorld();
+  if (!onTitle() && state !== "intro" && !outroFalling()) drawWorld();
   drawFront();   // 手前の積み木は自機や敵より手前
   ctx.restore();
 
   if (state === "title") drawTitle();
+  if (state === "ranking") drawRankingScreen();
   if (state === "intro") { const a = 1 - introTime() / INTRO.titleFade; if (a > 0) { ctx.globalAlpha = a; drawTitle(); ctx.globalAlpha = 1; } }   // タイトルの文字を消していく
   if (state === "outro") drawOutroText();
-  if (state !== "title" && state !== "intro" && state !== "outro" && state !== "over" && state !== "clear") drawHUD();   // 終了画面では結果だけを見せる
+  if (!onTitle() && state !== "intro" && state !== "outro" && state !== "over" && state !== "clear") drawHUD();   // 終了画面では結果だけを見せる
   if (state === "levelup") drawLevelUp();
   if (state === "pause") drawCenter("PAUSE", "P / Esc で再開");
   if (state === "over" || state === "clear") drawResult();
@@ -1713,6 +1721,51 @@ const END_BTN = [
   { label: "タイトルへ", sub: "次の人へ交代(チュートリアルから)" },
 ];
 function endButtonRect(i) { const w = 300, h = 44, gap = 28, x0 = (W - (w * 2 + gap)) / 2; return { x: x0 + i * (w + gap), y: 474, w, h }; }
+function inRect(p, b) { return p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h; }
+function paperButton(b, label, sub, on, alpha = 1) {   // 紙のボタン。選んでいる(on)ときは黄色で少し浮く
+  const U = PAPER_UI, up = on ? -3 : 0;
+  ctx.globalAlpha *= alpha;
+  ctx.fillStyle = `rgba(20,10,0,${on ? 0.45 : 0.3})`; roundRectPath(b.x + 3, b.y + 5, b.w, b.h, 10); ctx.fill();
+  ctx.fillStyle = on ? "#ffe48a" : U.paper; roundRectPath(b.x, b.y + up, b.w, b.h, 10); ctx.fill();
+  ctx.lineWidth = on ? 3.5 : 2.5; ctx.strokeStyle = U.line; ctx.stroke();
+  ctx.textAlign = "center"; ctx.fillStyle = U.ink;
+  const mid = b.y + up + b.h / 2;
+  if (sub) {
+    uiFont(18); ctx.fillText(label, b.x + b.w / 2, mid - 1);
+    uiFont(12, "normal"); ctx.fillStyle = U.sub; ctx.fillText(sub, b.x + b.w / 2, mid + 15);
+  } else { uiFont(18); ctx.fillText(label, b.x + b.w / 2, mid + 6); }
+  ctx.globalAlpha /= alpha;
+}
+
+// ---- タイトルのボタン(ゲームスタート / ランキング) ----
+const TITLE_BTN = [
+  { label: "ゲームスタート", sub: "チュートリアルから始まります" },
+  { label: "ランキング", sub: `上位${RANKING.size}人のスコアを見る` },
+];
+let titleSel = 0;
+function titleButtonRect(i) { const w = 260, h = 52, gap = 28, x0 = (W - (w * 2 + gap)) / 2; return { x: x0 + i * (w + gap), y: 372, w, h }; }
+function titleButtonAt(x, y) { for (let i = 0; i < TITLE_BTN.length; i++) if (inRect({ x, y }, titleButtonRect(i))) return i; return -1; }
+function titleAction(i) {
+  if (i === 0) startIntro();                                         // スタート演出 → チュートリアル
+  else { rankingView = loadRanking(); state = "ranking"; }          // ランキングを見る
+}
+
+// ---- タイトルから開くランキング ----
+let rankingView = [];
+function rankBackRect() { return { x: W / 2 - 130, y: 462, w: 260, h: 44 }; }
+function drawRankingScreen() {
+  uiBackdrop(0.55);
+  const rw = 440, rx = (W - rw) / 2, ry = 52;
+  ctx.textAlign = "center"; uiFont(34); outlinedText("RANKING", W / 2, 40, "#ffd740");
+  paperPanel(rx, ry, rw, 396, `ランキング  ${MODES[MODE].label}`);
+  drawRankingRows(rx, ry, rw, rankingView, null, false);
+  ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = PAPER_UI.sub;
+  ctx.fillText(rankingView.length ? "★CLEAR = 大巨兵も倒してクリア" : "まだ記録がありません。最初の1位をねらおう!", W / 2, ry + 372);
+  paperButton(rankBackRect(), "タイトルへもどる", "", true);   // ボタンは1つなので、いつも選ばれた見た目
+  ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = "#e8d6bc";
+  ctx.fillText("Enter / Esc でももどれます", W / 2, H - 12);
+}
+
 function endButtonAt(x, y) { for (let i = 0; i < 2; i++) { const b = endButtonRect(i); if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) return i; } return -1; }
 
 function fitFont(text, maxW, size, weight = "bold") {   // 枠に収まるまで文字を小さくする
@@ -1760,6 +1813,24 @@ function drawResult() {
   const rx = 496, ry = 70, rw = 440;
   paperPanel(rx, ry, rw, 376, `ランキング  ${MODES[MODE].label}`);
   const rows = R.naming ? [...R.list.slice(0, R.rank), E, ...R.list.slice(R.rank)].slice(0, RANKING.size) : R.list;
+  drawRankingRows(rx, ry, rw, rows, E, R.naming);
+  ctx.textAlign = "center"; uiFont(13);
+  if (R.naming) { ctx.fillStyle = Math.floor(performance.now() / 400) % 2 ? HL : U.ink; ctx.fillText("ランキング入り! 名前を入力して Enter(空欄なら「" + RANKING.defaultName + "」)", rx + rw / 2, ry + 366); }
+  else if (R.saved) { ctx.fillStyle = OK; ctx.fillText("ランキングに登録しました", rx + rw / 2, ry + 366); }
+  else { ctx.fillStyle = U.sub; uiFont(12, "normal"); ctx.fillText("★CLEAR = 大巨兵も倒してクリア", rx + rw / 2, ry + 366); }
+
+  // ---- 下: ボタン(紙のボタン。選んでいるほうは黄色で少し浮く) ----
+  END_BTN.forEach((btn, i) => paperButton(endButtonRect(i), btn.label, btn.sub, R.sel === i && !R.naming, R.naming ? 0.6 : 1));
+  // 次に役立つコツ(パネルとボタンのあいだ)
+  ctx.textAlign = "center"; fitUiFont("TIPS  " + R.tip, W - 60, 14); outlinedText("TIPS  " + R.tip, W / 2, 465, "#fff3c4", 4);
+  ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = "#e8d6bc";
+  const note = idleNote().trim();
+  ctx.fillText(R.naming ? "名前を決めると、ボタンを選べます(ボタンをクリックしても登録されます)" : `←→ で選んで Enter / クリック    Esc: タイトルへ${note ? "    " + note : ""}`, W / 2, H - 10);
+}
+
+// ランキングの表(見出しの行と10行)。me の行は蛍光ペンで目立たせ、naming なら名前の入力欄を重ねる
+function drawRankingRows(rx, ry, rw, rows, me, naming) {
+  const U = PAPER_UI, HL = "#c25e00", OK = "#2e7d32";
   // 列の位置。名前は nameW まで、スコアは scoreW まで(大きな数字は文字を小さくして収める)ので、重ならない
   const cols = { rank: rx + 34, name: rx + 48, nameW: 146, score: rx + 318, scoreW: 116, res: rx + 368, heat: rx + rw - 12 };
   uiFont(11, "normal"); ctx.fillStyle = U.sub;
@@ -1767,8 +1838,8 @@ function drawResult() {
   ctx.textAlign = "left"; ctx.fillText("名前", cols.name, ry + 48); ctx.textAlign = "center"; ctx.fillText("結果", cols.res, ry + 48);
   const rowH = 29, medal = ["#d9a400", "#8d99a6", "#b5651d"];
   for (let i = 0; i < RANKING.size; i++) {
-    const y = ry + 58 + i * rowH, r = rows[i], me = r === E;
-    if (me) { ctx.fillStyle = "rgba(255,213,64,0.5)"; ctx.fillRect(rx + 8, y + 1, rw - 16, rowH - 4); }   // 蛍光ペンで目立たせる
+    const y = ry + 58 + i * rowH, r = rows[i], isMe = !!r && r === me;
+    if (isMe) { ctx.fillStyle = "rgba(255,213,64,0.5)"; ctx.fillRect(rx + 8, y + 1, rw - 16, rowH - 4); }   // 蛍光ペンで目立たせる
     ctx.strokeStyle = "rgba(90,58,34,0.15)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(rx + 10, y + rowH - 1.5); ctx.lineTo(rx + rw - 10, y + rowH - 1.5); ctx.stroke();
     const ty = y + 19;
     if (i < 3) {   // 1〜3位はメダル
@@ -1777,36 +1848,15 @@ function drawResult() {
       ctx.textAlign = "center"; uiFont(12); ctx.fillStyle = "#fff"; ctx.fillText(`${i + 1}`, cols.rank - 5, ty - 1);
     } else { ctx.textAlign = "right"; uiFont(15); ctx.fillStyle = U.sub; ctx.fillText(`${i + 1}`, cols.rank, ty); }
     if (!r) { ctx.textAlign = "left"; ctx.fillStyle = "rgba(90,58,34,0.35)"; uiFont(13, "normal"); ctx.fillText("---", cols.name, ty); continue; }
-    if (me && R.naming) placeNameInput(cols.name - 4, y + 2, cols.nameW + 4, rowH - 7);   // この行に名前の入力欄を重ねる
-    else { ctx.textAlign = "left"; ctx.fillStyle = U.ink; fitUiFont(r.name, cols.nameW, 14, me ? "bold" : "normal"); ctx.fillText(r.name, cols.name, ty); }
+    if (isMe && naming) placeNameInput(cols.name - 4, y + 2, cols.nameW + 4, rowH - 7);   // この行に名前の入力欄を重ねる
+    else { ctx.textAlign = "left"; ctx.fillStyle = U.ink; fitUiFont(r.name, cols.nameW, 14, isMe ? "bold" : "normal"); ctx.fillText(r.name, cols.name, ty); }
     const sc = r.score.toLocaleString();
-    ctx.textAlign = "right"; ctx.fillStyle = me ? HL : U.ink; fitUiFont(sc, cols.scoreW, 14); ctx.fillText(sc, cols.score, ty);
+    ctx.textAlign = "right"; ctx.fillStyle = isMe ? HL : U.ink; fitUiFont(sc, cols.scoreW, 14); ctx.fillText(sc, cols.score, ty);
     ctx.textAlign = "center"; uiFont(12);
     ctx.fillStyle = r.clear ? (r.titan ? HL : OK) : U.sub;
     ctx.fillText(r.clear ? (r.titan ? "★CLEAR" : "CLEAR") : fmtTime(r.time), cols.res, ty);
     ctx.textAlign = "right"; uiFont(13, "normal"); ctx.fillStyle = "#b8601a"; ctx.fillText(`×${r.heat.toFixed(1)}`, cols.heat, ty);
   }
-  ctx.textAlign = "center"; uiFont(13);
-  if (R.naming) { ctx.fillStyle = Math.floor(performance.now() / 400) % 2 ? HL : U.ink; ctx.fillText("ランキング入り! 名前を入力して Enter(空欄なら「" + RANKING.defaultName + "」)", rx + rw / 2, ry + 366); }
-  else if (R.saved) { ctx.fillStyle = OK; ctx.fillText("ランキングに登録しました", rx + rw / 2, ry + 366); }
-  else { ctx.fillStyle = U.sub; uiFont(12, "normal"); ctx.fillText("★CLEAR = 大巨兵も倒してクリア", rx + rw / 2, ry + 366); }
-
-  // ---- 下: ボタン(紙のボタン。選んでいるほうは黄色で少し浮く) ----
-  END_BTN.forEach((btn, i) => {
-    const b = endButtonRect(i), on = R.sel === i && !R.naming, up = on ? -3 : 0;
-    ctx.globalAlpha = R.naming ? 0.6 : 1;
-    ctx.fillStyle = `rgba(20,10,0,${on ? 0.45 : 0.3})`; roundRectPath(b.x + 3, b.y + 5, b.w, b.h, 10); ctx.fill();
-    ctx.fillStyle = on ? "#ffe48a" : U.paper; roundRectPath(b.x, b.y + up, b.w, b.h, 10); ctx.fill();
-    ctx.lineWidth = on ? 3.5 : 2.5; ctx.strokeStyle = U.line; ctx.stroke();
-    ctx.textAlign = "center"; ctx.fillStyle = U.ink; uiFont(18); ctx.fillText(btn.label, b.x + b.w / 2, b.y + up + 21);
-    uiFont(12, "normal"); ctx.fillStyle = U.sub; ctx.fillText(btn.sub, b.x + b.w / 2, b.y + up + 37);
-    ctx.globalAlpha = 1;
-  });
-  // 次に役立つコツ(パネルとボタンのあいだ)
-  ctx.textAlign = "center"; fitUiFont("TIPS  " + R.tip, W - 60, 14); outlinedText("TIPS  " + R.tip, W / 2, 465, "#fff3c4", 4);
-  ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = "#e8d6bc";
-  const note = idleNote().trim();
-  ctx.fillText(R.naming ? "名前を決めると、ボタンを選べます(ボタンをクリックしても登録されます)" : `←→ で選んで Enter / クリック    Esc: タイトルへ${note ? "    " + note : ""}`, W / 2, H - 10);
 }
 
 // ビルド: 武装4枠・強化4枠を小さな紙のカードで並べる。進化したものは黄色い紙
@@ -2461,10 +2511,12 @@ function drawTitle() {
     `${clearMinutes()}分間生き残ればクリア。${fmtTime(FINAL.bossAt)}には最後の大ボスが来る`,
   ];
   lines.forEach((l, i) => ctx.fillText(l, W / 2, 215 + i * 28));
-  ctx.fillStyle = "#fff"; ctx.font = "bold 22px sans-serif";
-  if (Math.floor(performance.now() / 500) % 2) ctx.fillText(DEBUG_START ? "クリックでスタート" : "クリックでスタート(チュートリアルから始まります)", W / 2, 400);
+  const hov = state === "title" ? titleButtonAt(mouse.x, mouse.y) : -1; if (hov >= 0) titleSel = hov;   // マウスを乗せたボタンを選ぶ
+  TITLE_BTN.forEach((btn, i) => paperButton(titleButtonRect(i), btn.label, i === 0 && DEBUG_START ? "デバッグ開始" : btn.sub, titleSel === i));
+  ctx.textAlign = "center"; ctx.fillStyle = "#cfd8dc"; ctx.font = "13px sans-serif";
+  ctx.fillText("クリック、または ←→ で選んで Enter", W / 2, 446);
   if (MODE !== "normal") { ctx.fillStyle = "#ffd740"; ctx.font = "bold 16px sans-serif"; ctx.fillText(`― ${MODES[MODE].label} ―`, W / 2, 186); }
-  if (DEBUG_START) { ctx.fillStyle = "#80d8ff"; ctx.font = "bold 16px sans-serif"; ctx.fillText(`デバッグ: ${fmtTime(DEBUG_START.from)} から開始(ランキングには記録しません)`, W / 2, 440); }
+  if (DEBUG_START) { ctx.fillStyle = "#80d8ff"; ctx.font = "bold 16px sans-serif"; ctx.fillText(`デバッグ: ${fmtTime(DEBUG_START.from)} から開始(ランキングには記録しません)`, W / 2, 476); }
 }
 
 function drawCenter(title, sub) {   // ポーズなど(部屋をぼかして、フチ付きの文字)
