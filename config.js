@@ -46,7 +46,7 @@ const REINFORCE = {
   enable: true,
   at: [435, 495],    // 来る時間(秒) 435 = 7:15 / 495 = 8:15
   heatFor2: 4.5,     // このときの熱量がこれ以上なら2体(左右から)、未満なら1体
-  hpMul: 1.4,        // 増援の巨兵のHP倍率(通常の巨兵 × これ)
+  hpMul: 2.2,        // 増援の巨兵のHP倍率(通常の巨兵 × これ)
 };
 
 // ---- 巨兵・大巨兵の動き(押し戻され続けて近づけない、を防ぐ) ----
@@ -261,7 +261,7 @@ const ENEMY = {
   diver:   { name: "降下兵",   hp: 2,   speed: 55,  r: 13, color: "#4fc3f7", dmg: 8,  xp: 2,   kind: "air",    from: 0 },
   brute:   { name: "重装兵",   hp: 8,   speed: 24,  r: 22, color: "#8d6e63", dmg: 20, xp: 5,   kind: "ground", from: 60 },
   spitter: { name: "砲撃手",   hp: 3,   speed: 40,  r: 15, color: "#66bb6a", dmg: 0,  xp: 4,   kind: "hover",  from: 90 },
-  boss:    { name: "巨兵",     hp: 60,  speed: 16,  r: 40, color: "#d84315", dmg: 30, xp: 30,  kind: "ground", from: 99999, boss: true },
+  boss:    { name: "巨兵",     hp: 40,  speed: 16,  r: 40, color: "#d84315", dmg: 30, xp: 30,  kind: "ground", from: 99999, boss: true },
   dummy:   { name: "的",       hp: 3,   speed: 0,   r: 18, color: "#90a4ae", dmg: 0,  xp: 1,   kind: "dummy",  from: 99999 },  // チュートリアル用
   titan:   { name: "大巨兵",   hp: 320, speed: 10,  r: 60, color: "#b71c1c", dmg: 25, xp: 100, kind: "ground", from: 99999, boss: true },
 };
