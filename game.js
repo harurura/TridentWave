@@ -782,7 +782,8 @@ function strongestEnemy() {
 function update(dt) {
   if (!tut) S.time += dt;   // チュートリアル中は時間を進めない
   S.hurtFlash = Math.max(0, S.hurtFlash - dt);
-  S.shield = Math.max(0, S.shield - dt);
+  S.guard = Math.max(0, (S.guard || 0) - dt);   // シールドで防いだ直後の無敵
+  if (S.shieldHit && (S.shieldHit.t += dt) > 0.6) S.shieldHit = null;   // 防いだ・割れた演出
   S.invuln = Math.max(0, S.invuln - dt);
   shake = Math.max(0, shake - dt * 30);
   if (S.banner) { S.banner.life -= dt; if (S.banner.life <= 0) S.banner = null; }
@@ -803,7 +804,7 @@ function update(dt) {
   const ct = currentTier();
   if (ct > S.tierShown) {
     S.tierShown = ct;
-    if (!S.bossDone[ct]) { S.bossDone[ct] = true; spawnEnemy("boss", null, ct); }
+    if (!S.bossDone[ct]) { S.bossDone[ct] = true; spawnEnemy("boss", null, ct); dropBossShield(); }
     banner(`第${ct + 1}段階 ― ${TIERS[ct].name}と巨兵が来る!`, TIERS[ct].tint);
   }
   // --- 終盤の巨兵の増援(熱量が高いと2体で挟み撃ち) ---
@@ -815,10 +816,12 @@ function update(dt) {
       e.hp = e.maxHp = e.maxHp * REINFORCE.hpMul;
     }
     banner(two ? "巨兵の増援 ― 左右から挟み撃ち!" : "巨兵の増援が来る!", "#ff7043"); shake = 6;
+    dropBossShield();
   }
   // --- 最終ボス ---
   if (!S.finalSpawned && S.time >= FINAL.bossAt) {
     S.finalSpawned = true; S.finalAt = S.time; spawnEnemy("titan", null, TIERS.length - 1); banner("最終決戦 ― 大巨兵 襲来!", "#ff1744"); shake = 10;
+    dropBossShield();
     sfx.roar();
     if (FINAL.roar) titanRoar();
   }
@@ -861,7 +864,7 @@ function update(dt) {
   for (const eb of ebullets) {
     if (eb.pod) updatePod(eb, dt);   // 大巨兵のミサイル
     eb.x += eb.vx * dt; eb.y += eb.vy * dt; eb.life -= dt; if (eb.flash > 0) eb.flash -= dt;
-    if (Math.hypot(P.x - eb.x, P.y - eb.y) < eb.r + PR - 2) { eb.life = 0; if (hurtPlayer(eb.dmg) === "hit") S.bulletHits = (S.bulletHits || 0) + 1; }   // 敵の弾で被弾した回数(結果画面のコツ用)
+    if (Math.hypot(P.x - eb.x, P.y - eb.y) < eb.r + PR - 2) { eb.life = 0; if (hurtPlayer(eb.dmg, !!eb.pod) === "hit") S.bulletHits = (S.bulletHits || 0) + 1; }   // 敵の弾で被弾した回数(結果画面のコツ用)
   }
   ebullets = ebullets.filter(b => b.life > 0);
 
@@ -895,7 +898,7 @@ function update(dt) {
   gems = gems.filter(g => !g.dead);
 
   // --- アイテム(ゆっくり漂って消える) ---
-  for (const it of items) { it.t += dt; if (it.lock > 0) it.lock -= dt; it.y += Math.sin(it.t * 2) * 10 * dt; it.x += it.vx * dt; if (it.t > 7 && !it.tut) it.dead = true; }   // チュートリアルのアイテムは消えない
+  for (const it of items) { it.t += dt; if (it.lock > 0) it.lock -= dt; it.y += Math.sin(it.t * 2) * 10 * dt; it.x += it.vx * dt; if (it.t > (it.life || 7) && !it.tut) it.dead = true; }   // チュートリアルのアイテムは消えない
   items = items.filter(i => !i.dead);
 
   // --- 演出 ---
@@ -1299,12 +1302,17 @@ function explode(x, y, radius, dmg, except, color = "#ffb74d") {
 }
 
 // 戻り値: "shield"=シールドで防いだ / "invuln"=無敵時間中 / "hit"=ダメージを受けた
-function hurtPlayer(raw) {
-  if (S.shield > 0) {   // シールド中はダメージを受けない
-    if (!(S.guardFx > S.time - 0.4)) { S.guardFx = S.time; floatText(P.x, P.y - 40, "ガード", "#4dd0e1"); sound.play(1000, 0.08, "triangle", 0.04, 400); }   // ボスが触れ続けても表示は間をあける
+function hurtPlayer(raw, heavy) {   // heavy: 巨兵の突進・大巨兵のミサイル(シールドを全部割る)
+  if (S.invuln > 0 || S.guard > 0) return "invuln";
+  if (S.shield > 0) {   // シールドで防ぐ: 1回分減る(重い攻撃は全部)。熱量は下がらない
+    S.shield = heavy && SHIELD.heavyBreaksAll ? 0 : S.shield - 1;
+    S.guard = SHIELD.blockInvuln; S.shieldHit = { t: 0, broke: S.shield === 0, heavy: !!heavy };
+    if (S.shield > 0) { floatText(P.x, P.y - 40, `ガード(残り${S.shield})`, "#4dd0e1"); sound.play(1000, 0.08, "triangle", 0.05, 400); }
+    else { floatText(P.x, P.y - 40, heavy ? "シールド破壊!" : "シールド切れ", "#4dd0e1"); sound.play(420, 0.25, "sawtooth", 0.06, 120); shake = Math.max(shake, heavy ? 8 : 4); }
+    for (const e of enemies) if (e.hp > 0 && dist(e, P) < HURT.pushRadius + e.r) knockback(e, P.x, P.y, HURT.push);   // 周りの敵を押し返す
+    fx.push({ type: "ring", r: HURT.pushRadius, life: 0.3, max: 0.3, color: "77,208,225" });
     return "shield";
   }
-  if (S.invuln > 0) return "invuln";
   const dmg = Math.max(1, Math.round(raw * S.dmgTaken));
   S.hp -= dmg; S.hurtFlash = 0.3; shake = 8; sfx.hurt();
   if (tut) S.hp = Math.max(1, S.hp);   // チュートリアルでは倒れない
@@ -1355,13 +1363,19 @@ function updatePod(eb, dt) {   // ミサイルの動き(打ち上げ → 画面�
   }
 }
 
+function dropBossShield() {   // 巨兵・大巨兵の登場時に、上空にシールドを1つ出す(撃って取る)
+  if (!SHIELD.bossDrop || tut || S.shield >= SHIELD.charges) return;
+  const x = Math.max(120, Math.min(W - 120, P.x + (Math.random() < 0.5 ? -1 : 1) * (90 + Math.random() * 110)));
+  items.push({ type: "shield", x, y: 150, vx: 0, t: 0, life: SHIELD.bossDropLife });
+}
+
 function hitPlayer(e) {
   if (e.hp <= 0) return;
-  const res = hurtPlayer(e.d.dmg * e.T.dmg);
-  if (e.d.boss) {   // ボスは消えずに押し戻される。ただしシールド中は押し戻さず、触れたまま止まる(シールドが切れるとダメージ)
+  const res = hurtPlayer(e.d.dmg * e.T.dmg, e.d.boss && e.mode === "dash");   // 巨兵の突進は重い攻撃
+  if (e.d.boss) {   // ボスは消えずに押し戻される(シールドで防いだときも)
     const s = e.x < P.x ? -1 : 1;
     if (e.mode === "dash" || e.mode === "crouch") { e.mode = "walk"; e.dashCool = BOSS_MOVE.dashEvery; }   // 突進は当たったら終わり
-    if (res === "shield") e.x = P.x + s * (e.r + PR + 8); else e.x += s * 160;
+    e.x += s * 160;
     return;
   }
   if (res === "invuln") { knockback(e, P.x, P.y, HURT.push); return; }   // 無敵中に触れた敵は消さずに押し戻す
@@ -1390,7 +1404,7 @@ function collectItem(it) {
   const bombFull = it.type === "bomb" && S.bombs >= BOMB.max;
   if (!bombFull) floatText(it.x, it.y - 20, I.desc, I.color);
   if (it.type === "heart") S.hp = Math.min(S.maxHp, S.hp + 25);
-  if (it.type === "shield") S.shield = SHIELD.duration;
+  if (it.type === "shield") S.shield = SHIELD.charges;
   if (it.type === "bomb") {
     if (!bombFull) S.bombs++;
     else {   // 上限まで持っているときは発動せず、スコアのボーナスに変わる
@@ -1505,13 +1519,13 @@ const TUTORIAL = [
     done: () => tut.chosen },
   { title: "アイテムは撃って取る",
     text: () => tut.qt < TUT_ITEM_LOCK
-      ? `♥ = HP回復 ・ S = ${SHIELD.duration}秒間 無敵のシールド ・ B = ボム+1(4個まで)`
+      ? `♥ = HP回復 ・ S = ${SHIELD.charges}回まで被弾を防ぐシールド ・ B = ボム+1(4個まで)`
       : "浮かんでいるアイテムは、撃つと手に入ります。3つとも取ってみよう",
     start() {
       S.hp = Math.min(S.hp, Math.round(S.maxHp * 0.6));   // ♥の効果が分かるようにHPを減らしておく
       S.bombs = Math.min(S.bombs, BOMB.max - 1);           // Bを取ったときにストックが増えるのが見えるように
       for (const [type, x, y, caption] of [["heart", P.x - 270, 290, "HPを回復"], ["shield", P.x + 130, 320, ""], ["bomb", P.x + 300, 235, "ボムのストック+1"]])
-        items.push({ type, x, y, vx: 0, t: 0, tut: true, lock: TUT_ITEM_LOCK, caption: type === "shield" ? `${SHIELD.duration}秒間 無敵のシールド` : caption });
+        items.push({ type, x, y, vx: 0, t: 0, tut: true, lock: TUT_ITEM_LOCK, caption: type === "shield" ? `${SHIELD.charges}回まで被弾を防ぐ` : caption });
     },
     done: () => !items.some(i => i.tut) },
   { title: "ボムで切り抜ける",
@@ -1919,7 +1933,7 @@ function drawWorld() {
   for (const g of gems) { ctx.fillStyle = "#69f0ae"; diamond(g.x, g.y, 5); }
   for (const it of items) {
     const I = ITEMS[it.type];
-    if (!it.tut && it.t > 5 && Math.floor(it.t * 8) % 2) continue;
+    if (!it.tut && it.t > (it.life || 7) - 2 && Math.floor(it.t * 8) % 2) continue;   // 消える2秒前から点滅
     if (it.lock > 0) {   // まだ取れないあいだは薄く表示し、残り時間を輪で示す
       ctx.globalAlpha = 0.55;
       ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2;
@@ -2219,11 +2233,28 @@ function drawPlayer() {
     drawPlayerArt("main");
   } else drawPlayerShapes();
   ctx.globalAlpha = 1;
-  if (S.shield > 0 && !(S.shield < 2 && Math.floor(S.shield * 8) % 2)) {
-    const r = PR + 18 + Math.sin(S.time * 6) * 2;
-    ctx.beginPath(); ctx.arc(P.x, P.y - 6, r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(77,208,225,0.15)"; ctx.fill();
-    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(77,208,225,0.85)"; ctx.stroke();
+  drawShield();
+}
+
+// シールド: 残りの回数だけ輪を重ねる。防いだ瞬間は光り、割れたときは破片が飛び散る
+function drawShield() {
+  const cx = P.x, cy = P.y - 6, H0 = S.shieldHit;
+  if (S.shield > 0) {
+    const base = PR + 16 + Math.sin(S.time * 6) * 2, flash = H0 && !H0.broke ? 1 - H0.t / 0.6 : 0;
+    ctx.beginPath(); ctx.arc(cx, cy, base + (S.shield - 1) * 5, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(77,208,225,${0.1 + 0.05 * S.shield + 0.25 * flash})`; ctx.fill();
+    for (let i = 0; i < S.shield; i++) {
+      ctx.lineWidth = 3; ctx.strokeStyle = `rgba(${flash > 0 ? "220,250,255" : "77,208,225"},${0.9 - i * 0.15})`;
+      ctx.beginPath(); ctx.arc(cx, cy, base + i * 5, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  if (H0 && H0.broke) {   // 割れた: 輪の破片が外へ飛び散って消える
+    const k = H0.t / 0.6, r = PR + 18 + k * 40;
+    ctx.lineWidth = 3; ctx.strokeStyle = `rgba(77,208,225,${1 - k})`;
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * Math.PI * 2 + 0.2;
+      ctx.beginPath(); ctx.arc(cx, cy, r, a, a + 0.38); ctx.stroke();
+    }
   }
 }
 
@@ -2294,6 +2325,11 @@ function drawHUD() {
   ctx.fillStyle = low ? "#d55e00" : "#009e73"; ctx.fillRect(18, 16, 240 * Math.max(0, S.hp) / S.maxHp, 14);
   ctx.fillStyle = "#fff"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "left";
   ctx.fillText(`HP ${Math.ceil(S.hp)} / ${S.maxHp}${low ? "  ! 危険" : ""}`, 24, 28);
+  if (S.shield > 0) for (let i = 0; i < SHIELD.charges; i++) {   // シールドの残り回数(HPの右に盾のマーク)
+    const x = 274 + i * 20, y = 23, on = i < S.shield;
+    ctx.beginPath(); ctx.moveTo(x - 7, y - 8); ctx.lineTo(x + 7, y - 8); ctx.lineTo(x + 7, y - 1); ctx.quadraticCurveTo(x + 7, y + 6, x, y + 9); ctx.quadraticCurveTo(x - 7, y + 6, x - 7, y - 1); ctx.closePath();
+    ctx.fillStyle = on ? "#4dd0e1" : "#0006"; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = on ? "#e0f7fa" : "#4dd0e166"; ctx.stroke();
+  }
   drawBombStock();
   // 所持カード
   let y = 56;
@@ -2318,7 +2354,7 @@ function drawHUD() {
   ctx.font = "13px sans-serif";
   ctx.fillStyle = TIERS[currentTier()].tint; ctx.fillText(`第${currentTier() + 1}段階`, W - 130, 50);
   ctx.fillStyle = "#cfd8dc"; ctx.fillText(`Lv ${S.level}   撃破 ${S.kills}`, W - 16, 50);
-  if (S.shield > 0) { ctx.fillStyle = "#4dd0e1"; ctx.fillText(`シールド ${S.shield.toFixed(1)}s`, W - 16, 70); }
+  if (S.shield > 0) { ctx.fillStyle = "#4dd0e1"; ctx.fillText(`シールド 残り${S.shield}回`, W - 16, 70); }
   ctx.textAlign = "left"; ctx.fillStyle = "#78909c"; ctx.font = "12px sans-serif";
   ctx.fillText(`[T] エイム: ${autoAim ? "オート" : "マウス"}   [P] ポーズ   [M] 音 ${sound.muted ? "OFF" : "ON"}   [G] 紙風 ${PAPER.enabled ? "ON" : "OFF"}   [F] 手前 ${frontOn ? "ON" : "OFF"}   [D] 数値表示`, 16, H - 16);
   if (!tut || tut.heatOn) drawScoreHeat();

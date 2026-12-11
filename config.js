@@ -155,7 +155,13 @@ const BGM = {
 };
 
 // ---- シールド(アイテム S) ----
-const SHIELD = { duration: 8 };   // ダメージを受けない時間(秒)
+const SHIELD = {
+  charges: 3,             // 防げる回数。拾うとこの回数に戻る(それ以上には増えない)
+  blockInvuln: 0.5,       // 防いだ直後に攻撃を受けない時間(秒)。敵が重なって触れても、一度に何回も減らない
+  heavyBreaksAll: true,   // 巨兵の突進と大巨兵のミサイルは、防ぐが残りを全部割る(突進を防ぎ放題にしない)
+  bossDrop: true,         // 巨兵・大巨兵が現れたときにシールドを1つ出す(残りが最大のときは出さない)
+  bossDropLife: 12,       // そのシールドが消えるまでの秒数(ふつうのアイテムは7秒)
+};
 
 // ---- 被弾時の無敵と押し返し ----
 const HURT = {
@@ -271,7 +277,7 @@ const SPAWN_WEIGHT = { grunt: 10, runner: 5, bat: 5, diver: 6, brute: 2, spitter
 const ITEMS = {
   heart:  { label: "♥", color: "#ff5c8a", desc: "HP+25" },
   bomb:   { label: "B", color: "#ffd54f", desc: "ボム +1" },
-  shield: { label: "S", color: "#4dd0e1", desc: `${SHIELD.duration}秒間 シールド` },
+  shield: { label: "S", color: "#4dd0e1", desc: `シールド(${SHIELD.charges}回)` },
 };
 
 // ---- 自機の画像(assets フォルダ) ----
