@@ -24,8 +24,8 @@ const SPAWN = {
 const TIERS = [
   { name: "通常個体", at: 0,   hp: 1,  xp: 2,   score: 1,   dmg: 1,   tint: "#ffffff" },
   { name: "強化個体", at: 120, hp: 2,  xp: 4,   score: 1.5, dmg: 1.3, tint: "#f0e442" },  // 黄  輪1本
-  { name: "精鋭個体", at: 240, hp: 4,  xp: 6,   score: 2,   dmg: 1.6, tint: "#d55e00" },  // 朱  輪2本
-  { name: "異形個体", at: 390, hp: 7,  xp: 3,   score: 3,   dmg: 2,   tint: "#cc79a7" },  // 赤紫 輪3本
+  { name: "精鋭個体", at: 240, hp: 4.5, xp: 6,   score: 2,   dmg: 1.6, tint: "#d55e00" },  // 朱  輪2本
+  { name: "異形個体", at: 390, hp: 8.5, xp: 3,   score: 3,   dmg: 2,   tint: "#cc79a7" },  // 赤紫 輪3本
 ];
 const TIER_MIX = {
   ramp: 90,         // 上位種が出始めてから、最大の割合になるまでの秒数
@@ -46,7 +46,19 @@ const REINFORCE = {
   enable: true,
   at: [435, 495],    // 来る時間(秒) 435 = 7:15 / 495 = 8:15
   heatFor2: 4.5,     // このときの熱量がこれ以上なら2体(左右から)、未満なら1体
-  hpMul: 2.2,        // 増援の巨兵のHP倍率(通常の巨兵 × これ)
+};
+
+// ---- 巨兵の強さ(出る順番ごと) ----
+// 巨兵のHPと見た目は、雑魚の段階(TIERS)とは別にここで決める。どの巨兵も同じくらいの時間で倒せるよう、
+// プレイヤーの成長に合わせて後ろほど大きくしてある。どれも熱量で硬くなる前の値(HEAT.hpBoost がさらに掛かる)
+// look: 見た目(色・大きさ・攻撃力)に使う段階の番号。0=通常個体 1=強化個体 2=精鋭個体 3=異形個体
+const BOSS_STAGE = {
+  tier: [            // 段階の始まりに来る巨兵。上から 第2段階(2:00)・第3段階(4:00)・第4段階(6:30)
+    { hp: 55,  look: 0 },
+    { hp: 160, look: 1 },
+    { hp: 420, look: 2 },
+  ],
+  reinforce: { hp: 650, look: 3 },   // 7:15・8:15 の増援
 };
 
 // ---- 巨兵・大巨兵の動き(押し戻され続けて近づけない、を防ぐ) ----
@@ -267,7 +279,7 @@ const ENEMY = {
   diver:   { name: "降下兵",   hp: 2,   speed: 55,  r: 13, color: "#4fc3f7", dmg: 8,  xp: 2,   kind: "air",    from: 0 },
   brute:   { name: "重装兵",   hp: 8,   speed: 24,  r: 22, color: "#8d6e63", dmg: 20, xp: 5,   kind: "ground", from: 60 },
   spitter: { name: "砲撃手",   hp: 3,   speed: 40,  r: 15, color: "#66bb6a", dmg: 0,  xp: 4,   kind: "hover",  from: 90 },
-  boss:    { name: "巨兵",     hp: 40,  speed: 16,  r: 40, color: "#d84315", dmg: 30, xp: 30,  kind: "ground", from: 99999, boss: true },
+  boss:    { name: "巨兵",     hp: 40,  speed: 16,  r: 40, color: "#d84315", dmg: 30, xp: 30,  kind: "ground", from: 99999, boss: true },   // hp は使わない(BOSS_STAGE で決める)
   dummy:   { name: "的",       hp: 3,   speed: 0,   r: 18, color: "#90a4ae", dmg: 0,  xp: 1,   kind: "dummy",  from: 99999 },  // チュートリアル用
   titan:   { name: "大巨兵",   hp: 320, speed: 10,  r: 60, color: "#b71c1c", dmg: 25, xp: 100, kind: "ground", from: 99999, boss: true },
 };

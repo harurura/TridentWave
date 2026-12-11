@@ -733,6 +733,12 @@ function tierShare(i) {     // 段階iの敵が混ざる割合(0〜maxShare)
   if (i === 0) return 1;
   return Math.max(0, Math.min(1, (S.time - TIERS[i].at) / TIER_MIX.ramp)) * TIER_MIX.maxShare;
 }
+// 巨兵を出す: 見た目は B.look の段階、HPは B.hp(熱量で硬くなる分は雑魚と同じく掛かる)
+function spawnStageBoss(B, side) {
+  const e = spawnEnemy("boss", side || null, B.look);
+  e.hp = e.maxHp = B.hp * (1 + (heatEff() - HEAT.min) * HEAT.hpBoost);
+  return e;
+}
 function currentTier() { let c = 0; TIERS.forEach((T, i) => { if (S.time >= T.at) c = i; }); return c; }
 function rollTier() { let t = 0; for (let i = 1; i < TIERS.length; i++) if (Math.random() < tierShare(i)) t = i; return t; }
 function banner(text, color) { S.banner = { text, color, life: 3 }; }
@@ -804,7 +810,7 @@ function update(dt) {
   const ct = currentTier();
   if (ct > S.tierShown) {
     S.tierShown = ct;
-    if (!S.bossDone[ct]) { S.bossDone[ct] = true; spawnEnemy("boss", null, ct); dropBossShield(); }
+    if (!S.bossDone[ct]) { S.bossDone[ct] = true; spawnStageBoss(BOSS_STAGE.tier[Math.min(ct, BOSS_STAGE.tier.length) - 1]); dropBossShield(); }
     banner(`第${ct + 1}段階 ― ${TIERS[ct].name}と巨兵が来る!`, TIERS[ct].tint);
   }
   // --- 終盤の巨兵の増援(熱量が高いと2体で挟み撃ち) ---
@@ -812,8 +818,7 @@ function update(dt) {
     S.reinNext++;
     const two = S.heat >= REINFORCE.heatFor2, first = Math.random() < 0.5 ? "L" : "R";
     for (const side of two ? ["L", "R"] : [first]) {
-      const e = spawnEnemy("boss", side, TIERS.length - 1);
-      e.hp = e.maxHp = e.maxHp * REINFORCE.hpMul;
+      spawnStageBoss(BOSS_STAGE.reinforce, side);
     }
     banner(two ? "巨兵の増援 ― 左右から挟み撃ち!" : "巨兵の増援が来る!", "#ff7043"); shake = 6;
     dropBossShield();
