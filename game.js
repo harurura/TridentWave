@@ -501,7 +501,11 @@ window.addEventListener("keydown", e => {
     if (k === "enter") titleAction(titleSel); else titleSel = 1 - titleSel;
     return;
   }
-  if (state === "ranking") { if (k === "enter" || k === "escape" || k === "backspace") { e.preventDefault(); state = "title"; } return; }
+  if (state === "ranking") {
+    if (k === "enter" || k === "escape" || k === "backspace") { e.preventDefault(); state = "title"; }
+    else if (SHARED && (k === "arrowleft" || k === "arrowright" || k === "tab")) { e.preventDefault(); rankingTab = rankingTab === "shared" ? "local" : "shared"; if (rankingTab === "shared") online.refresh(); }
+    return;
+  }
   if (state === "intro") { if (k === "enter" || k === "escape" || k === " ") { e.preventDefault(); endIntro(); } return; }   // 演出を飛ばす
   if (state === "outro") { if (k === "enter" || k === "escape" || k === " ") { e.preventDefault(); endOutro(); } return; }
   if (state === "over" || state === "clear") {   // 終了画面
@@ -757,6 +761,7 @@ let spawnTimer, shake, lastTime = performance.now();
 let lastInput = performance.now(), prevState = "title";
 
 function startGame(withTutorial) {
+  if (SHARED) online.refresh();   // 終わったときに順位を出せるよう、共有ランキングを取ってきておく
   sound.init();
   hideNameInput();
   S = {
@@ -778,7 +783,12 @@ function startGame(withTutorial) {
 
 function onClick() {
   if (state === "title") { const i = titleButtonAt(mouse.x, mouse.y); if (i >= 0) titleAction(i); return; }   // タイトル: ボタンを押す
-  if (state === "ranking") { if (inRect(mouse, rankBackRect())) state = "title"; return; }
+  if (state === "ranking") {
+    const t = rankTabAt(mouse);
+    if (t >= 0) { rankingTab = RANK_TABS[t][0]; if (rankingTab === "shared") online.refresh(); }
+    else if (inRect(mouse, rankBackRect())) state = "title";
+    return;
+  }
   if (state === "intro") { endIntro(); return; }                                 // 演出を飛ばす
   if (state === "outro") { endOutro(); return; }
   if (state === "over" || state === "clear") {   // 終了画面: ボタンを押す(名前の入力中なら入力欄に戻す)
@@ -1782,14 +1792,86 @@ function loadRanking() {
   try { const a = JSON.parse(localStorage.getItem(RANK_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
 }
 function saveRanking(list) { try { localStorage.setItem(RANK_KEY, JSON.stringify(list)); } catch (e) {} }
+// ---- みんなで共有するランキング(Supabase) ----
+// RANKING.shared に url と key があれば使う。?ranking=local で開いたときは使わない(イベント会場のPCなど)
+// 読み取り: scores の表から上位を取る / 書き込み: submit_score という窓口に送る(中身はサーバーで確かめる。tools/ranking_supabase.sql)
+const SHARED = (() => {
+  const c = RANKING.shared || {};
+  let local = false; try { local = new URLSearchParams(location.search).get("ranking") === "local"; } catch (e) {}
+  return c.url && c.key && !local ? { ...c, url: c.url.replace(/\/+$/, "") } : null;
+})();
+const PLAYER_ID = (() => {   // このブラウザの番号(連続投稿の制限に使う。名前などは入らない)
+  const K = "tridentwave_player_id";
+  try {
+    let id = localStorage.getItem(K);
+    if (!id) { id = crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ Math.random() * 16 >> c / 4).toString(16)); localStorage.setItem(K, id); }
+    return id;
+  } catch (e) { return "00000000-0000-4000-8000-000000000000"; }
+})();
+const LAST_NAME_KEY = "tridentwave_last_name";   // 前に入れた名前(次から最初から入れておく)
+const online = {
+  top: null,          // 最後に取ってきた上位(なければ null)
+  status: "idle",     // idle / loading / ok / error
+  async call(path, body) {
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), SHARED.timeoutMs || 6000);
+    const headers = { apikey: SHARED.key, "Content-Type": "application/json" };
+    if (SHARED.key.startsWith("eyJ")) headers.Authorization = `Bearer ${SHARED.key}`;   // 古い形式の鍵(anon key)のとき
+    try {
+      const res = await fetch(SHARED.url + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) { const err = new Error((data && (data.message || data.hint)) || `HTTP ${res.status}`); err.rejected = res.status >= 400 && res.status < 500; throw err; }
+      return data;
+    } finally { clearTimeout(timer); }
+  },
+  async refresh() {   // 上位を取ってくる
+    if (!SHARED) return null;
+    this.status = "loading";
+    try {
+      const q = `season=eq.${RANKING.season}&mode=eq.${MODE}&order=score.desc,id.asc&limit=${RANKING.size}`;
+      const rows = await this.call(`/rest/v1/scores?select=id,name,score,time_sec,clear,titan,heat,device&${q}`);
+      this.top = rows.map(r => ({ id: r.id, name: r.name, score: r.score, time: r.time_sec, clear: r.clear, titan: r.titan, heat: r.heat, device: r.device }));
+      this.status = "ok";
+      if (this.pending().length) this.flush();   // つながったので、取っておいた記録があれば送る(ページを開き直さなくても)
+    } catch (e) { console.warn("共有ランキングを読めませんでした:", e.message); this.status = "error"; }
+    return this.top;
+  },
+  async submit(entry) {   // 1件送る。成功すれば { id, rank }
+    const E = entry;
+    return this.call("/rest/v1/rpc/submit_score", {
+      p_season: RANKING.season, p_mode: MODE, p_name: E.name, p_score: Math.round(E.score), p_time: Math.round(E.time * 10) / 10,
+      p_clear: !!E.clear, p_titan: !!E.titan, p_heat: Math.round(E.heat * 100) / 100, p_lv: E.lv, p_kills: E.kills, p_bombs: E.bombs,
+      p_build: (E.build || []).map(b => ({ id: b.id, lv: b.lv, evo: !!b.evo })), p_device: E.device, p_player: PLAYER_ID,
+    });
+  },
+  // 通信に失敗した記録は、この端末に取っておき、次に開いたときに送り直す(サーバーに断られた記録は送り直さない)
+  PENDING_KEY: "tridentwave_pending_scores",
+  pending() { try { const a = JSON.parse(localStorage.getItem(this.PENDING_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } },
+  keep(entry) { try { localStorage.setItem(this.PENDING_KEY, JSON.stringify([...this.pending(), { ...entry, season: RANKING.season, mode: MODE }].slice(-5))); } catch (e) {} },
+  drop(entry) { try { localStorage.setItem(this.PENDING_KEY, JSON.stringify(this.pending().filter(E => E.date !== entry.date))); } catch (e) {} },
+  async flush() {   // 取っておいた記録を1件ずつ送る(送れたもの・断られたものは消す。つながらなければ次の機会に)
+    if (!SHARED || this.flushing) return;
+    this.flushing = true;
+    let sent = 0;
+    try {
+      for (const E of this.pending()) {
+        if (E.season !== RANKING.season || E.mode !== MODE) continue;
+        try { await this.submit(E); this.drop(E); sent++; } catch (e) { if (e.rejected) this.drop(E); else break; }
+        await new Promise(r => setTimeout(r, 16000));   // サーバーの連続投稿の制限(15秒)に引っかからないよう間をあける
+      }
+    } finally { this.flushing = false; }
+    if (sent) this.refresh();   // 送れた記録を表に出す
+  },
+};
+if (SHARED) { online.refresh(); setTimeout(() => online.flush(), 3000); }
+
 // ---- ランキングのリセット: index.html?reset=ranking を開くと、確認してから今のランキングを消す ----
 (function resetRankingFromUrl() {
   let q; try { q = new URLSearchParams(location.search); } catch (e) { return; }
   if (q.get("reset") !== "ranking") return;
   const list = loadRanking(), top = list[0];
   const msg = list.length
-    ? `ランキング(${MODES[MODE].label}・${list.length}件、1位: ${top.name} ${Number(top.score).toLocaleString()}点)を消します。\n元に戻せません。よろしいですか?`
-    : "ランキングは空です。";
+    ? `この端末のランキング(${MODES[MODE].label}・${list.length}件、1位: ${top.name} ${Number(top.score).toLocaleString()}点)を消します。\n元に戻せません。よろしいですか?${SHARED ? "\n(みんなの共有ランキングは消えません)" : ""}`
+    : "この端末のランキングは空です。";
   if (list.length && confirm(msg)) { try { localStorage.removeItem(RANK_KEY); } catch (e) {} alert("ランキングを消しました。"); }
   else if (!list.length) alert(msg);
   q.delete("reset");   // 再読み込みでもう一度聞かれないよう、URLから指定を外す
@@ -1805,12 +1887,15 @@ function buildList() {   // 持っているカード(武装→強化の順)
 function finishRun(cleared) {
   state = cleared ? "clear" : "over";
   const entry = { name: "", score: S.score, time: Math.min(S.time, FINAL.clearAt), clear: cleared, titan: S.finalKilled,
-                  heat: S.maxHeat, lv: S.level, kills: S.kills, bombs: S.bombsUsed, build: buildList(), date: Date.now() };
-  const list = loadRanking();
+                  heat: S.maxHeat, lv: S.level, kills: S.kills, bombs: S.bombsUsed, build: buildList(), date: Date.now(), device: touchMode ? "mobile" : "pc" };
+  // 共有ランキングにつながっていればそちらで順位を出す。つながらなければこの端末のランキング
+  const board = SHARED && online.status === "ok" && online.top ? "shared" : "local";
+  const list = board === "shared" ? online.top.slice() : loadRanking();
   const rank = list.filter(r => r.score >= entry.score).length;   // 同点は先に登録した人が上
   const ranked = entry.score > 0 && rank < RANKING.size && !DEBUG_START;   // デバッグ開始のときは記録しない
-  S.result = { entry, list, rank: ranked ? rank : -1, naming: ranked, sel: 0, saved: false, tip: resultTip(cleared) };
+  S.result = { entry, list, board, rank: ranked ? rank : -1, naming: ranked, sel: 0, saved: false, send: "", tip: resultTip(cleared) };
   if (ranked) showNameInput();
+  else if (!DEBUG_START && entry.score > 0) saveLocal(entry, RANKING.defaultName);   // 共有には入らなくても、この端末の記録には残す
 }
 const RESULT_TIP_BULLET_HITS = 3;   // 敵の弾でこの回数以上被弾したら、「撃ち落とせる」のコツを出す
 // 結果画面のコツ: 今回のプレイに合わせて、次に役立つものを1つだけ選ぶ(上から順に当てはまったもの)
@@ -1833,12 +1918,40 @@ function resultTip(cleared) {
   ];
   return tips.find(t => t[0])[1];
 }
+function saveLocal(entry, name) {   // この端末のランキングに入るなら入れる
+  const list = loadRanking(), rank = list.filter(r => r.score >= entry.score).length;
+  if (rank >= RANKING.size) return;
+  list.splice(rank, 0, { ...entry, name: entry.name || name }); saveRanking(list.slice(0, RANKING.size));
+}
 function commitName(name) {
   const R = S.result; if (!R || !R.naming) return;
-  R.entry.name = (name || "").trim().slice(0, RANKING.nameMax) || RANKING.defaultName;
+  const typed = (name || "").trim().slice(0, RANKING.nameMax);
+  R.entry.name = typed || RANKING.defaultName;
+  if (typed) try { localStorage.setItem(LAST_NAME_KEY, typed); } catch (e) {}
   R.list.splice(R.rank, 0, R.entry); R.list = R.list.slice(0, RANKING.size);
-  saveRanking(R.list); R.naming = false; R.saved = true;
+  R.naming = false; R.saved = true;
   hideNameInput(); sfx.item();
+  saveLocal(R.entry);
+  if (SHARED) sendShared(R);   // 終わったときにつながっていなかった(この端末の表を出した)ときも、送ってみる
+}
+async function sendShared(R) {   // 共有ランキングに送り、送れたら上位を取り直して表を新しくする
+  R.send = "sending";
+  try {
+    const res = await online.submit(R.entry);
+    R.entry.id = res.id; R.rank = res.rank - 1;
+    const top = await online.refresh();
+    if (top && S.result === R) {
+      R.board = "shared";
+      R.list = top.map(r => r.id === res.id ? R.entry : r);   // 自分の行は今回の記録にして、目立たせる
+      if (!R.list.includes(R.entry) && R.rank < RANKING.size) R.list.splice(R.rank, 0, R.entry);
+      R.list = R.list.slice(0, RANKING.size);
+    }
+    R.send = "sent";
+  } catch (e) {
+    console.warn("共有ランキングに送れませんでした:", e.message);
+    if (!e.rejected) online.keep(R.entry);   // つながらなかっただけなら、次に開いたときに送り直す
+    R.send = e.rejected ? "rejected" : "failed";
+  }
 }
 function endAction(i) {   // 0 = もう一度(チュートリアルなし) / 1 = タイトルへ(次の人へ交代。チュートリアルから)
   if (S.result && S.result.naming) commitName(nameInput.value);   // 入力途中でも、そこまでの名前で登録する
@@ -1852,7 +1965,7 @@ Object.assign(nameInput, { type: "text", maxLength: RANKING.nameMax, placeholder
 Object.assign(nameInput.style, { position: "fixed", display: "none", zIndex: 10, boxSizing: "border-box", padding: "0 6px",
   border: "2px solid #e8892b", borderRadius: "6px", background: "#fffdf3", color: "#4a2e1a", fontWeight: "bold", outline: "none", fontFamily: UI_FONT });
 document.body.appendChild(nameInput);
-function showNameInput() { nameInput.value = ""; nameInput.style.display = "block"; setTimeout(() => nameInput.focus(), 0); }
+function showNameInput() { let last = ""; try { last = localStorage.getItem(LAST_NAME_KEY) || ""; } catch (e) {} nameInput.value = last; nameInput.style.display = "block"; setTimeout(() => nameInput.focus(), 0); }
 function hideNameInput() { nameInput.style.display = "none"; nameInput.blur(); }
 function placeNameInput(x, y, w, h) {   // ゲーム画面の座標 → ページ上の位置
   const r = cv.getBoundingClientRect(), k = r.width / W;
@@ -1891,23 +2004,42 @@ function titleButtonAt(x, y) { for (let i = 0; i < TITLE_BTN.length; i++) if (in
 function titleAction(i) {
   if (i === 0) enterFullscreen();
   if (i === 0) startIntro();                                         // スタート演出 → チュートリアル
-  else { rankingView = loadRanking(); state = "ranking"; }          // ランキングを見る
+  else openRanking();                                                // ランキングを見る
 }
 
 // ---- タイトルから開くランキング ----
-let rankingView = [];
+// 共有ランキングがあるときは「みんな」と「この端末」をタブで切り替える
+let rankingView = [], rankingTab = "local";
+function openRanking() {
+  rankingView = loadRanking(); state = "ranking";
+  rankingTab = SHARED ? "shared" : "local";
+  if (SHARED) online.refresh();
+}
 function rankBackRect() { return { x: W / 2 - 130, y: 462, w: 260, h: 44 }; }
+const RANK_TABS = [["shared", "みんな"], ["local", "この端末"]];
+function rankTabRect(i) { const rw = 440, rx = (W - rw) / 2; return { x: rx + rw - 196 + i * 92, y: 60, w: 86, h: 26 }; }
+function rankTabAt(p) { if (!SHARED) return -1; for (let i = 0; i < RANK_TABS.length; i++) if (inRect(p, rankTabRect(i))) return i; return -1; }
 function drawRankingScreen() {
   uiBackdrop(0.55);
-  const rw = 440, rx = (W - rw) / 2, ry = 52;
+  const rw = 440, rx = (W - rw) / 2, ry = 52, U = PAPER_UI, shared = rankingTab === "shared";
   ctx.textAlign = "center"; uiFont(34); outlinedText("RANKING", W / 2, 40, "#ffd740");
-  paperPanel(rx, ry, rw, 396, `ランキング  ${MODES[MODE].label}`);
-  drawRankingRows(rx, ry, rw, rankingView, null, false);
-  ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = PAPER_UI.sub;
-  ctx.fillText(rankingView.length ? "★CLEAR = 大巨兵も倒してクリア" : "まだ記録がありません。最初の1位をねらおう!", W / 2, ry + 372);
+  paperPanel(rx, ry, rw, 396, `ランキング  ${MODES[MODE].label}`);   // どちらの表かは右のタブで分かる
+  if (SHARED) RANK_TABS.forEach(([key, label], i) => {   // タブ
+    const b = rankTabRect(i), on = rankingTab === key;
+    ctx.fillStyle = on ? "#ffd54f" : "rgba(90,58,34,0.08)"; roundRectPath(b.x, b.y, b.w, b.h, 13); ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = on ? U.line : "rgba(90,58,34,0.3)"; ctx.stroke();
+    ctx.textAlign = "center"; ctx.fillStyle = on ? U.ink : U.sub; uiFont(12, on ? "bold" : "normal"); ctx.fillText(label, b.x + b.w / 2, b.y + 17);
+  });
+  const rows = shared ? (online.top || []) : rankingView;
+  drawRankingRows(rx, ry, rw, rows, null, false);
+  ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = U.sub;
+  const note = shared && online.status === "loading" && !online.top ? "読み込み中…"
+    : shared && online.status === "error" ? "みんなのランキングにつながりませんでした。時間をおいて開き直してください"
+    : rows.length ? "★CLEAR = 大巨兵も倒してクリア" : "まだ記録がありません。最初の1位をねらおう!";
+  fitUiFont(note, rw - 24, 12, "normal"); ctx.fillText(note, W / 2, ry + 372);
   paperButton(rankBackRect(), "タイトルへもどる", "", true);   // ボタンは1つなので、いつも選ばれた見た目
   ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = "#e8d6bc";
-  if (!touchMode) ctx.fillText("Enter / Esc でももどれます", W / 2, H - 12);
+  if (!touchMode) ctx.fillText(SHARED ? "←→ でタブを切り替え    Enter / Esc でももどれます" : "Enter / Esc でももどれます", W / 2, H - 12);
 }
 
 function endButtonAt(x, y) { for (let i = 0; i < 2; i++) { const b = endButtonRect(i); if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) return i; } return -1; }
@@ -1955,12 +2087,16 @@ function drawResult() {
 
   // ---- 右: ランキング ----
   const rx = 496, ry = 70, rw = 440;
-  paperPanel(rx, ry, rw, 376, `ランキング  ${MODES[MODE].label}`);
+  paperPanel(rx, ry, rw, 376, `${R.board === "shared" ? "みんなのランキング" : SHARED ? "この端末のランキング" : "ランキング"}  ${MODES[MODE].label}`);
   const rows = R.naming ? [...R.list.slice(0, R.rank), E, ...R.list.slice(R.rank)].slice(0, RANKING.size) : R.list;
   drawRankingRows(rx, ry, rw, rows, E, R.naming);
   ctx.textAlign = "center"; uiFont(13);
   if (R.naming) { ctx.fillStyle = Math.floor(performance.now() / 400) % 2 ? HL : U.ink; ctx.fillText("ランキング入り! 名前を入力して Enter(空欄なら「" + RANKING.defaultName + "」)", rx + rw / 2, ry + 366); }
-  else if (R.saved) { ctx.fillStyle = OK; ctx.fillText("ランキングに登録しました", rx + rw / 2, ry + 366); }
+  else if (R.saved) {
+    const msg = { sending: ["送信中…", U.sub], failed: ["つながらないため、この端末に保存しました(次に開いたときに送ります)", HL],
+                  rejected: ["この記録は受け付けられませんでした(この端末には保存しました)", HL] }[R.send] || ["ランキングに登録しました", OK];
+    ctx.fillStyle = msg[1]; fitUiFont(msg[0], rw - 24, 13); ctx.fillText(msg[0], rx + rw / 2, ry + 366);
+  }
   else { ctx.fillStyle = U.sub; uiFont(12, "normal"); ctx.fillText("★CLEAR = 大巨兵も倒してクリア", rx + rw / 2, ry + 366); }
 
   // ---- 下: ボタン(紙のボタン。選んでいるほうは黄色で少し浮く) ----

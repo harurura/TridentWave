@@ -142,6 +142,13 @@ const RANKING = {
   nameMax: 8,               // 名前の最大文字数
   defaultName: "ななし",    // 名前を入れなかったときの名前
   season: 1,                // 記録の区切り。数字を変えると新しいランキングが始まる(前の記録は消えずに残り、数字を戻せば見られる)
+  // みんなで共有するランキング(Supabase)。url と key を入れると使う。空なら、今までどおりこの端末の中だけ
+  // 用意のしかたは README の「ランキングを共有する」。イベント会場のPCなどでは index.html?ranking=local で開くと共有しない
+  shared: {
+    url: "",            // Supabase の Project URL(例: "https://abcdefgh.supabase.co")
+    key: "",            // Supabase の Publishable key(anon key)。ページに載せて公開してよい鍵(書き込みはチェック付きの窓口だけに絞ってある)
+    timeoutMs: 6000,    // この時間で返事がなければ、つながらなかったことにする
+  },
 };
 
 const EVENT = {
