@@ -65,10 +65,11 @@ const TOUCH = {
 const BOSS_STAGE = {
   tier: [            // 段階の始まりに来る巨兵。上から 第2段階(2:00)・第3段階(4:00)・第4段階(6:30)
     { hp: 55,  look: 0 },
-    { hp: 160, look: 1 },
-    { hp: 420, look: 2 },
+    { hp: 130, look: 1 },
+    { hp: 300, look: 2 },
   ],
-  reinforce: { hp: 650, look: 3 },   // 7:15・8:15 の増援
+  reinforce: { hp: 500, look: 3 },   // 7:15・8:15 の増援
+  titan:     { hp: 1400, look: 3 },  // 9:00 の大巨兵(熱量では HEAT.titanHpBoost の割合で硬くなる)
 };
 
 // ---- 巨兵・大巨兵の動き(押し戻され続けて近づけない、を防ぐ) ----
@@ -291,7 +292,7 @@ const ENEMY = {
   spitter: { name: "砲撃手",   hp: 3,   speed: 40,  r: 15, color: "#66bb6a", dmg: 0,  xp: 4,   kind: "hover",  from: 90 },
   boss:    { name: "巨兵",     hp: 40,  speed: 16,  r: 40, color: "#d84315", dmg: 30, xp: 30,  kind: "ground", from: 99999, boss: true },   // hp は使わない(BOSS_STAGE で決める)
   dummy:   { name: "的",       hp: 3,   speed: 0,   r: 18, color: "#90a4ae", dmg: 0,  xp: 1,   kind: "dummy",  from: 99999 },  // チュートリアル用
-  titan:   { name: "大巨兵",   hp: 320, speed: 10,  r: 60, color: "#b71c1c", dmg: 25, xp: 100, kind: "ground", from: 99999, boss: true },
+  titan:   { name: "大巨兵",   hp: 320, speed: 10,  r: 60, color: "#b71c1c", dmg: 25, xp: 100, kind: "ground", from: 99999, boss: true },   // hp は使わない(BOSS_STAGE で決める)
 };
 const SPAWN_WEIGHT = { grunt: 10, runner: 5, bat: 5, diver: 6, brute: 2, spitter: 1.5 };
 

@@ -829,10 +829,10 @@ function tierShare(i) {     // 段階iの敵が混ざる割合(0〜maxShare)
   if (i === 0) return 1;
   return Math.max(0, Math.min(1, (S.time - TIERS[i].at) / TIER_MIX.ramp)) * TIER_MIX.maxShare;
 }
-// 巨兵を出す: 見た目は B.look の段階、HPは B.hp(熱量で硬くなる分は雑魚と同じく掛かる)
-function spawnStageBoss(B, side) {
-  const e = spawnEnemy("boss", side || null, B.look);
-  e.hp = e.maxHp = B.hp * (1 + (heatEff() - HEAT.min) * HEAT.hpBoost);
+// 巨兵・大巨兵を出す: 見た目は B.look の段階、HPは B.hp(熱量で硬くなる分も掛かる。大巨兵は弱めの titanHpBoost)
+function spawnStageBoss(B, side, type = "boss") {
+  const e = spawnEnemy(type, side || null, B.look);
+  e.hp = e.maxHp = B.hp * (1 + (heatEff() - HEAT.min) * (type === "titan" ? HEAT.titanHpBoost : HEAT.hpBoost));
   return e;
 }
 function currentTier() { let c = 0; TIERS.forEach((T, i) => { if (S.time >= T.at) c = i; }); return c; }
@@ -921,7 +921,7 @@ function update(dt) {
   }
   // --- 最終ボス ---
   if (!S.finalSpawned && S.time >= FINAL.bossAt) {
-    S.finalSpawned = true; S.finalAt = S.time; spawnEnemy("titan", null, TIERS.length - 1); banner("最終決戦 ― 大巨兵 襲来!", "#ff1744"); shake = 10;
+    S.finalSpawned = true; S.finalAt = S.time; spawnStageBoss(BOSS_STAGE.titan, null, "titan"); banner("最終決戦 ― 大巨兵 襲来!", "#ff1744"); shake = 10;
     dropBossShield();
     sfx.roar();
     if (FINAL.roar) titanRoar();
