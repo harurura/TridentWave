@@ -1727,9 +1727,6 @@ function draw() {
     ctx.fillStyle = "#3a4060"; ctx.fillRect(-20, GY, W + 40, 3);
   }
 
-  ctx.fillStyle = "rgba(255,255,255,0.06)"; ctx.font = "bold 64px sans-serif"; ctx.textAlign = "center";
-  ctx.fillText("◀", 50, GY - 40); ctx.fillText("▶", W - 50, GY - 40); ctx.fillText("▼", W / 2, 70);
-
   if (!onTitle() && state !== "intro" && !outroFalling()) drawWorld();
   drawFront();   // 手前の積み木は自機や敵より手前
   ctx.restore();
