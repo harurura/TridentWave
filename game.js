@@ -495,7 +495,7 @@ cv.addEventListener("mousedown", e => {
 window.addEventListener("keydown", e => {
   const k = e.key.toLowerCase();
   lastInput = performance.now();
-  bgm.unlock();
+  sound.init(); bgm.unlock();
   if (state === "title" && ["arrowleft", "arrowright", "tab", "enter"].includes(k)) {   // タイトル: ←→ で選んで Enter
     e.preventDefault();
     if (k === "enter") titleAction(titleSel); else titleSel = 1 - titleSel;
@@ -628,7 +628,10 @@ function drawTouchUI() {   // スマホのプレイ中: スティック・ボム
 // ============================================================
 const sound = {
   ac: null, muted: false,
-  init() { if (!this.ac) { try { this.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } },
+  init() {
+    if (!this.ac) { try { this.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+    else if (this.ac.state === "suspended") this.ac.resume().catch(() => {});   // 別のアプリから戻ったときなど(iPhone)
+  },
   play(freq, dur, type = "square", vol = 0.05, slide = 0) {
     if (this.muted || !this.ac) return;
     const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
@@ -665,17 +668,38 @@ const sound = {
   },
 };
 // ---- BGM: 状態に合わせて曲を選び、音量をゆっくり変えて切り替える ----
+// 曲の音量は自分で覚えておく(vol)。iPhone は曲の音量(audio.volume)を変えられず、読むといつも 1 になるため、
+// 「音量が0になったら止める」を audio.volume で判断すると、使い終わった曲がいつまでも止まらない。
+// iPhone では曲を効果音と同じ Web Audio に通し、そこで音量を変える(フェードやポーズ中に小さくするのも効く)
 const bgm = {
-  tracks: {}, cur: null, unlocked: false,
+  tracks: {}, vol: {}, gain: {}, cur: null, unlocked: false, needGain: false, connected: false,
   init() {
     if (!BGM.enable) return;
+    const t = new Audio(); t.volume = 0.5;
+    this.needGain = t.volume !== 0.5 && location.protocol.startsWith("http");   // 音量を変えられないブラウザ(iPhone)。ファイルを直接開いたときは Web Audio に通すと無音になるので使わない
     for (const k of ["main", "boss"]) {
       const a = new Audio(BGM[k]); a.loop = true; a.preload = "auto"; a.volume = 0;
       a.onerror = () => console.warn("BGMを読み込めませんでした:", BGM[k]);
-      this.tracks[k] = a;
+      this.tracks[k] = a; this.vol[k] = 0;
+    }
+  },
+  setVol(k, v) {
+    this.vol[k] = v;
+    if (this.gain[k]) this.gain[k].gain.value = v; else this.tracks[k].volume = v;
+  },
+  connect() {   // iPhone: 曲を Web Audio の音量つまみ(GainNode)に通す。効果音の AudioContext ができてから
+    if (!this.needGain || this.connected || !sound.ac) return;
+    this.connected = true;
+    for (const [k, a] of Object.entries(this.tracks)) {
+      try {
+        const g = sound.ac.createGain(); g.gain.value = this.vol[k];
+        sound.ac.createMediaElementSource(a).connect(g).connect(sound.ac.destination);
+        this.gain[k] = g; a.volume = 1;
+      } catch (e) { console.warn("BGMの音量の仕組みを用意できませんでした", e); }
     }
   },
   unlock() {   // ブラウザは操作の中でしか音を出し始められないので、最初の操作で一度鳴らして止めておく
+    this.connect();   // 先に音量つまみに通しておくと、iPhone でもこのとき音が漏れない
     if (this.unlocked || !BGM.enable) return;
     this.unlocked = true;
     for (const a of Object.values(this.tracks)) a.play().then(() => { if (a !== this.tracks[this.cur]) a.pause(); }).catch(() => { this.unlocked = false; });
@@ -689,15 +713,16 @@ const bgm = {
     if (!BGM.enable || !this.unlocked) return;
     const w = this.want();
     if (w !== this.cur) {   // 新しい曲は最初から
-      if (w) { const a = this.tracks[w]; a.currentTime = 0; a.volume = 0; a.play().catch(() => {}); }
+      if (w) { const a = this.tracks[w]; a.currentTime = 0; this.setVol(w, 0); a.play().catch(() => {}); }
       this.cur = w;
     }
     const base = sound.muted ? 0 : BGM.volume * (state === "pause" || state === "levelup" ? BGM.pauseVolume : 1);
     const step = dt * BGM.volume / BGM.fadeSec;
     for (const [k, a] of Object.entries(this.tracks)) {
-      const target = k === this.cur ? base : 0;
-      a.volume = Math.max(0, Math.min(1, a.volume + Math.max(-step, Math.min(step, target - a.volume))));
-      if (k !== this.cur && a.volume === 0 && !a.paused) a.pause();
+      const target = k === this.cur ? base : 0, v = this.vol[k];
+      const nv = Math.max(0, Math.min(1, v + Math.max(-step, Math.min(step, target - v))));
+      if (nv !== v) this.setVol(k, nv);
+      if (k !== this.cur && nv === 0 && !a.paused) a.pause();   // 使い終わった曲は、小さくなりきったら止める
     }
   },
 };
