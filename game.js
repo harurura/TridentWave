@@ -479,6 +479,7 @@ function clearMinutes() { return Math.round(FINAL.clearAt / 60); }
 const mouse = { x: W / 2, y: 200 };
 function trackMouse(e) {
   lastInput = performance.now();
+  if (e.type === "mousemove") touchMode = false;   // マウスを動かしたら、PCの表示に戻す
   const r = cv.getBoundingClientRect();
   mouse.x = (e.clientX - r.left) * (W / r.width);
   mouse.y = (e.clientY - r.top) * (H / r.height);
@@ -526,6 +527,101 @@ window.addEventListener("keydown", e => {
   if (k === "f") frontOn = !frontOn;               // 手前の積み木を切り替え
   if ((k === " " || k === "b") && state === "play") { e.preventDefault(); useBomb(); }
 });
+
+// ============================================================
+//  スマホ(タッチ操作)
+//  プレイ中: 指を置いた場所にスティックが出て、倒した向きへ撃つ。右下のボタンでボム、右上のボタンでポーズ
+//  それ以外: タップした場所をクリックしたのと同じに扱う(指を離したときに決定)
+// ============================================================
+let touchMode = window.matchMedia && matchMedia("(pointer: coarse)").matches;   // 指で操作しているか(タッチしたら true、マウスを動かしたら false)
+const stick = { id: null, ox: 0, oy: 0, x: 0, y: 0 };   // スティック: 指の番号、中心、今の指の位置
+const taps = new Map();                                 // プレイ中以外で画面に触れている指(押した場所と、そのときの状態)
+function touchPos(t) {
+  const r = cv.getBoundingClientRect();
+  return { x: (t.clientX - r.left) * (W / r.width), y: (t.clientY - r.top) * (H / r.height) };
+}
+function onBombBtn(p) { const B = TOUCH.bombBtn; return Math.hypot(p.x - B.x, p.y - B.y) < B.r + 10; }   // 少し大きめに判定
+function onPauseBtn(p) { const B = TOUCH.pauseBtn; return p.x > B.x - 8 && p.x < B.x + B.w + 8 && p.y > B.y - 8 && p.y < B.y + B.h + 8; }
+function tutSkipRect() { return { x: W / 2 + 310 - 158, y: 126, w: 146, h: 26 }; }   // チュートリアルの「スキップ」ボタン(説明のメモの右上)
+function stickAim() {   // スティックの向き → 狙う場所(砲身の向きは、いつもの mouse の位置から決まる)
+  let dx = stick.x - stick.ox, dy = stick.y - stick.oy;
+  const d = Math.hypot(dx, dy), R = TOUCH.stickRadius;
+  if (d > R) { stick.ox = stick.x - dx / d * R; stick.oy = stick.y - dy / d * R; dx = dx / d * R; dy = dy / d * R; }   // 倒しすぎたらスティックがついてくる
+  if (d < TOUCH.deadZone) return;
+  mouse.x = AIM.x + dx / Math.hypot(dx, dy) * 260; mouse.y = AIM.y + dy / Math.hypot(dx, dy) * 260;
+}
+function enterFullscreen() {   // スマホで始めるとき: 全画面にして横向きに固定(できる機種だけ。iPhone は全画面にならない)
+  if (!touchMode || !TOUCH.fullscreen || document.fullscreenElement) return;
+  const el = document.documentElement;
+  try {
+    const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: "hide" }) : null;
+    if (p && p.then) p.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {})).catch(() => {});
+  } catch (e) {}
+}
+cv.addEventListener("touchstart", e => {
+  e.preventDefault();   // ページのスクロール・拡大と、マウスの動きのまねをさせない
+  touchMode = true; lastInput = performance.now();
+  sound.init(); bgm.unlock();
+  for (const t of e.changedTouches) {
+    const p = touchPos(t);
+    if (state === "play") {
+      if (onBombBtn(p)) { useBomb(); continue; }
+      if (onPauseBtn(p)) { state = "pause"; continue; }
+      if (tut && inRect(p, tutSkipRect())) { finishTutorial(true); continue; }
+      if (stick.id === null) { Object.assign(stick, { id: t.identifier, ox: p.x, oy: p.y, x: p.x, y: p.y }); }
+      continue;
+    }
+    taps.set(t.identifier, { x: p.x, y: p.y, state });
+  }
+}, { passive: false });
+cv.addEventListener("touchmove", e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === stick.id) { const p = touchPos(t); stick.x = p.x; stick.y = p.y; stickAim(); }
+}, { passive: false });
+function touchEnd(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier === stick.id) { stick.id = null; continue; }   // 離しても向きはそのまま
+    const s = taps.get(t.identifier); taps.delete(t.identifier);
+    if (!s || e.type === "touchcancel" || s.state !== state) continue;   // 触れている間に画面が変わったら、押したことにしない(レベルアップの瞬間の押し間違いを防ぐ)
+    const p = touchPos(t);
+    if (Math.hypot(p.x - s.x, p.y - s.y) > 40) continue;                 // なぞっただけ
+    if (state === "pause") { state = "play"; continue; }                 // ポーズ中はどこをタップしても再開
+    mouse.x = p.x; mouse.y = p.y;
+    onClick();
+  }
+}
+cv.addEventListener("touchend", touchEnd, { passive: false });
+cv.addEventListener("touchcancel", touchEnd, { passive: false });
+// 別のアプリに切り替えたときや、縦向きにしたときはポーズ
+document.addEventListener("visibilitychange", () => { if (document.hidden && state === "play") state = "pause"; });
+window.addEventListener("resize", () => { if (touchMode && innerHeight > innerWidth && state === "play") state = "pause"; });
+const touchText = (touch, pc) => touchMode ? touch : pc;   // 画面の説明文をスマホ用とPC用で切り替える
+
+function drawTouchUI() {   // スマホのプレイ中: スティック・ボムボタン・ポーズボタン
+  if (!touchMode || !(state === "play" || state === "pause" || state === "levelup") || !S) return;
+  ctx.save();
+  if (stick.id !== null && state === "play") {   // スティック
+    const R = TOUCH.stickRadius;
+    ctx.beginPath(); ctx.arc(stick.ox, stick.oy, R, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,0.10)"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.stroke();
+    const dx = stick.x - stick.ox, dy = stick.y - stick.oy, d = Math.min(R, Math.hypot(dx, dy)), a = Math.atan2(dy, dx);
+    ctx.beginPath(); ctx.arc(stick.ox + Math.cos(a) * d, stick.oy + Math.sin(a) * d, 24, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,255,255,0.45)"; ctx.fill(); ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.stroke();
+  }
+  const B = TOUCH.bombBtn, has = S.bombs > 0;   // ボムボタン
+  ctx.beginPath(); ctx.arc(B.x, B.y, B.r, 0, Math.PI * 2);
+  ctx.fillStyle = has ? "rgba(240,228,66,0.35)" : "rgba(0,0,0,0.3)"; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = has ? "rgba(240,228,66,0.95)" : "rgba(240,228,66,0.35)"; ctx.stroke();
+  ctx.textAlign = "center"; ctx.fillStyle = has ? "#fff8c4" : "rgba(255,255,255,0.4)";
+  ctx.font = "bold 17px sans-serif"; ctx.fillText("ボム", B.x, B.y + 1);
+  ctx.font = "bold 13px sans-serif"; ctx.fillText(`×${S.bombs}`, B.x, B.y + 19);
+  const Q = TOUCH.pauseBtn;   // ポーズボタン
+  ctx.fillStyle = "rgba(0,0,0,0.35)"; roundRectPath(Q.x, Q.y, Q.w, Q.h, 8); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.stroke();
+  ctx.fillStyle = "#fff"; ctx.fillRect(Q.x + Q.w / 2 - 8, Q.y + 9, 5, Q.h - 18); ctx.fillRect(Q.x + Q.w / 2 + 3, Q.y + 9, 5, Q.h - 18);
+  ctx.restore();
+}
 
 // ============================================================
 //  サウンド(WebAudioで簡易生成)
@@ -1510,7 +1606,7 @@ function chooseUpgrade(i) {
 // ============================================================
 const TUTORIAL = [
   { title: "狙って撃つ",
-    text: "マウスを向けた方向へ自動で撃ちます。左・右・上の的を壊そう",
+    text: () => touchText("画面に指を置いて動かすと、その向きへ自動で撃ちます。左・右・上の的を壊そう", "マウスを向けた方向へ自動で撃ちます。左・右・上の的を壊そう"),
     start() { for (const [x, y] of [[P.x - 300, GY - 70], [P.x + 300, GY - 70], [P.x, 130]]) { const e = spawnEnemy("dummy", null, 0); e.x = x; e.y = y; } },
     done: () => enemies.length === 0 },
   { title: "3方向から来る敵",
@@ -1534,7 +1630,7 @@ const TUTORIAL = [
     },
     done: () => !items.some(i => i.tut) },
   { title: "ボムで切り抜ける",
-    text: "囲まれたら 右クリック(または Space)でボム! 画面中の敵に大ダメージ",
+    text: () => touchText("囲まれたら 右下のボムボタン! 画面中の敵に大ダメージ", "囲まれたら 右クリック(または Space)でボム! 画面中の敵に大ダメージ"),
     start() { S.bombs = Math.max(S.bombs, 1); tutCrowd(); },
     update() { if (!tut.bombUsed && enemies.length === 0) { S.bombs = Math.max(S.bombs, 1); tutCrowd(); } },
     done: () => tut.bombUsed },
@@ -1595,7 +1691,11 @@ function drawTutorial() {   // チュートリアルの説明(紙のメモ)
   ctx.textAlign = "left"; ctx.fillStyle = "#fff"; ctx.fillText(tag, x + 20, y + 24);
   uiFont(14); ctx.fillStyle = U.ink; ctx.fillText(st.title, x + 20 + tw, y + 24);
   ctx.textAlign = "right"; ctx.fillStyle = U.sub; uiFont(12, "normal");
-  ctx.fillText("Esc: スキップして本番へ", x + w - 14, y + 24);
+  if (touchMode) {   // スマホ: 押せるボタンにする
+    const b = tutSkipRect();
+    ctx.fillStyle = U.tag.passive; roundRectPath(b.x, b.y, b.w, b.h, 13); ctx.fill();
+    ctx.textAlign = "center"; ctx.fillStyle = "#fff"; uiFont(12); ctx.fillText("スキップして本番へ ▶", b.x + b.w / 2, b.y + 18);
+  } else ctx.fillText("Esc: スキップして本番へ", x + w - 14, y + 24);
   ctx.textAlign = "center"; uiFont(16);
   ctx.fillStyle = done ? "#2e7d32" : U.ink;
   wrapText(done ? "OK!" : (typeof st.text === "function" ? st.text() : st.text), W / 2, y + 52, w - 30, 20);
@@ -1626,6 +1726,7 @@ function draw() {
     ctx.fillStyle = "#2a2f45"; ctx.fillRect(-20, GY, W + 40, H - GY + 20);
     ctx.fillStyle = "#3a4060"; ctx.fillRect(-20, GY, W + 40, 3);
   }
+
   ctx.fillStyle = "rgba(255,255,255,0.06)"; ctx.font = "bold 64px sans-serif"; ctx.textAlign = "center";
   ctx.fillText("◀", 50, GY - 40); ctx.fillText("▶", W - 50, GY - 40); ctx.fillText("▼", W / 2, 70);
 
@@ -1639,9 +1740,10 @@ function draw() {
   if (state === "outro") drawOutroText();
   if (!onTitle() && state !== "intro" && state !== "outro" && state !== "over" && state !== "clear") drawHUD();   // 終了画面では結果だけを見せる
   if (state === "levelup") drawLevelUp();
-  if (state === "pause") drawCenter("PAUSE", "P / Esc で再開");
+  drawTouchUI();
+  if (state === "pause") drawCenter("PAUSE", touchText("タップで再開", "P / Esc で再開"));
   if (state === "over" || state === "clear") drawResult();
-  drawCrosshair();
+  if (!touchMode || state === "play") drawCrosshair();   // スマホではプレイ中だけ(狙っている向きの目印)
 }
 
 function idleNote() {   // 放置されているとき、タイトルへ戻るまでの残り秒数
@@ -1702,7 +1804,7 @@ function resultTip(cleared) {
     [!S.evolved.marker, "スコアを狙うなら 標的レーザー + 過給機 → ★賞金稼ぎ。熱量が×8.0まで上がる"],
     [true, "マークした敵をまとめて倒し、熱量×8.0を保ってさらに上のスコアへ!"],
   ] : [
-    [S.bombs > 0, "ボムを残したまま倒されました。囲まれたら迷わず 右クリック(Space)でボム!"],
+    [S.bombs > 0, `ボムを残したまま倒されました。囲まれたら迷わず ${touchText("右下のボムボタン", "右クリック(Space)でボム")}!`],
     [bulletTip, "敵の弾は 主砲で撃ち落とせる! 上空の砲撃手の弾に気をつけよう(衝撃波でも消せる)"],
     [!evolvedAny, "武装と強化を両方Lv5にすると★進化。カード選択画面の「★進化」のヒントを見て選ぼう"],
     [true, "装甲板でHPを増やしたり、♥やSのアイテムを撃って取ると生き残りやすい"],
@@ -1724,7 +1826,7 @@ function endAction(i) {   // 0 = もう一度(チュートリアルなし) / 1 =
 
 // 名前の入力欄(日本語入力ができるよう、画面の上にHTMLの入力欄を重ねる)
 const nameInput = document.createElement("input");
-Object.assign(nameInput, { type: "text", maxLength: RANKING.nameMax, placeholder: RANKING.defaultName, autocomplete: "off" });
+Object.assign(nameInput, { type: "text", maxLength: RANKING.nameMax, placeholder: RANKING.defaultName, autocomplete: "off", enterKeyHint: "done" });   // スマホのキーボードの決定キーを「完了」に
 Object.assign(nameInput.style, { position: "fixed", display: "none", zIndex: 10, boxSizing: "border-box", padding: "0 6px",
   border: "2px solid #e8892b", borderRadius: "6px", background: "#fffdf3", color: "#4a2e1a", fontWeight: "bold", outline: "none", fontFamily: UI_FONT });
 document.body.appendChild(nameInput);
@@ -1765,6 +1867,7 @@ let titleSel = 0;
 function titleButtonRect(i) { const w = 260, h = 52, gap = 28, x0 = (W - (w * 2 + gap)) / 2; return { x: x0 + i * (w + gap), y: 372, w, h }; }
 function titleButtonAt(x, y) { for (let i = 0; i < TITLE_BTN.length; i++) if (inRect({ x, y }, titleButtonRect(i))) return i; return -1; }
 function titleAction(i) {
+  if (i === 0) enterFullscreen();
   if (i === 0) startIntro();                                         // スタート演出 → チュートリアル
   else { rankingView = loadRanking(); state = "ranking"; }          // ランキングを見る
 }
@@ -1782,7 +1885,7 @@ function drawRankingScreen() {
   ctx.fillText(rankingView.length ? "★CLEAR = 大巨兵も倒してクリア" : "まだ記録がありません。最初の1位をねらおう!", W / 2, ry + 372);
   paperButton(rankBackRect(), "タイトルへもどる", "", true);   // ボタンは1つなので、いつも選ばれた見た目
   ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = "#e8d6bc";
-  ctx.fillText("Enter / Esc でももどれます", W / 2, H - 12);
+  if (!touchMode) ctx.fillText("Enter / Esc でももどれます", W / 2, H - 12);
 }
 
 function endButtonAt(x, y) { for (let i = 0; i < 2; i++) { const b = endButtonRect(i); if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) return i; } return -1; }
@@ -1844,7 +1947,8 @@ function drawResult() {
   ctx.textAlign = "center"; fitUiFont("TIPS  " + R.tip, W - 60, 14); outlinedText("TIPS  " + R.tip, W / 2, 465, "#fff3c4", 4);
   ctx.textAlign = "center"; uiFont(12, "normal"); ctx.fillStyle = "#e8d6bc";
   const note = idleNote().trim();
-  ctx.fillText(R.naming ? "名前を決めると、ボタンを選べます(ボタンをクリックしても登録されます)" : `←→ で選んで Enter / クリック    Esc: タイトルへ${note ? "    " + note : ""}`, W / 2, H - 10);
+  ctx.fillText(R.naming ? touchText("名前を入れて決定すると、ボタンを選べます(ボタンをタップしても登録されます)", "名前を決めると、ボタンを選べます(ボタンをクリックしても登録されます)")
+    : touchText(note.trim(), `←→ で選んで Enter / クリック    Esc: タイトルへ${note ? "    " + note : ""}`), W / 2, H - 10);
 }
 
 // ランキングの表(見出しの行と10行)。me の行は蛍光ペンで目立たせ、naming なら名前の入力欄を重ねる
@@ -2361,7 +2465,7 @@ function drawHUD() {
   ctx.fillStyle = "#cfd8dc"; ctx.fillText(`Lv ${S.level}   撃破 ${S.kills}`, W - 16, 50);
   if (S.shield > 0) { ctx.fillStyle = "#4dd0e1"; ctx.fillText(`シールド 残り${S.shield}回`, W - 16, 70); }
   ctx.textAlign = "left"; ctx.fillStyle = "#78909c"; ctx.font = "12px sans-serif";
-  ctx.fillText(`[T] エイム: ${autoAim ? "オート" : "マウス"}   [P] ポーズ   [M] 音 ${sound.muted ? "OFF" : "ON"}   [G] 紙風 ${PAPER.enabled ? "ON" : "OFF"}   [F] 手前 ${frontOn ? "ON" : "OFF"}   [D] 数値表示`, 16, H - 16);
+  if (!touchMode) ctx.fillText(`[T] エイム: ${autoAim ? "オート" : "マウス"}   [P] ポーズ   [M] 音 ${sound.muted ? "OFF" : "ON"}   [G] 紙風 ${PAPER.enabled ? "ON" : "OFF"}   [F] 手前 ${frontOn ? "ON" : "OFF"}   [D] 数値表示`, 16, H - 16);
   if (!tut || tut.heatOn) drawScoreHeat();
   if (tut) drawTutorial();
   drawBanner();
@@ -2387,13 +2491,13 @@ function drawBombStock() {
     else { ctx.strokeStyle = "#f0e44266"; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]); }
   }
   ctx.textAlign = "left"; ctx.font = "12px sans-serif"; ctx.fillStyle = "#b0bec5";
-  ctx.fillText("右クリック / Space", x0 + (BOMB.max - 1) * gap + 18, cy + 4);
+  if (!touchMode) ctx.fillText("右クリック / Space", x0 + (BOMB.max - 1) * gap + 18, cy + 4);
   // 囲まれているときの合図(ボムを持っているときだけ)
   if (state === "play" && S.bombs > 0) {
     let near = 0; for (const e of enemies) if (e.hp > 0 && dist(e, P) < 170) near++;
     if (near >= 6 && Math.floor(performance.now() / 300) % 2) {
       ctx.textAlign = "center"; ctx.font = "bold 18px sans-serif"; ctx.fillStyle = "#f0e442";
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 4; ctx.strokeText("右クリックでボム!", P.x, GY - 150); ctx.fillText("右クリックでボム!", P.x, GY - 150);
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 4; const t = touchText("ボムボタンでボム!", "右クリックでボム!"); ctx.strokeText(t, P.x, GY - 150); ctx.fillText(t, P.x, GY - 150);
     }
   }
   ctx.textAlign = "left";
@@ -2407,7 +2511,7 @@ function drawLevelUp() {
   // 見出し
   ctx.textAlign = "center"; uiFont(34); outlinedText(`LEVEL UP!  Lv ${S.level}`, W / 2, 112, "#ffd740");
   uiFont(14, "normal"); ctx.fillStyle = "#fff3dc";
-  ctx.fillText(`カードを1枚えらぶ(クリック または 1〜3キー)    武装 ${ownedOf("weapon").length}/${CARD_RULES.weaponSlots} ・ 強化 ${ownedOf("passive").length}/${CARD_RULES.passiveSlots}`, W / 2, 144);
+  ctx.fillText(`カードを1枚えらぶ(${touchText("タップ", "クリック または 1〜3キー")})    武装 ${ownedOf("weapon").length}/${CARD_RULES.weaponSlots} ・ 強化 ${ownedOf("passive").length}/${CARD_RULES.passiveSlots}`, W / 2, 144);
   choices.forEach((c, i) => {
     const b = cardRect(i);
     const k = Math.max(0, Math.min(1, (t - i * PAPER_UI.popStep) / PAPER_UI.pop));
@@ -2546,16 +2650,16 @@ function drawTitle() {
   ctx.fillStyle = "#cfd8dc"; ctx.font = "16px sans-serif";
   const lines = [
     "左・右・上から押し寄せる敵から、動けない砲台を守り抜け",
-    "マウスで狙う方向へ自動で連射 / レベルアップでカードを選んで強化",
+    touchText("指を置いて動かした向きへ自動で連射 / レベルアップでカードを選んで強化", "マウスで狙う方向へ自動で連射 / レベルアップでカードを選んで強化"),
     "カードは 武装4種類・強化4種類 まで。何に絞るかで戦い方が変わる",
-    "右クリック(Space)でボム / 浮かんでいるアイテムは撃って取る",
+    touchText("右下のボタンでボム / 浮かんでいるアイテムは撃って取る", "右クリック(Space)でボム / 浮かんでいるアイテムは撃って取る"),
     `${clearMinutes()}分間生き残ればクリア。${fmtTime(FINAL.bossAt)}には最後の大ボスが来る`,
   ];
   lines.forEach((l, i) => ctx.fillText(l, W / 2, 215 + i * 28));
-  const hov = state === "title" ? titleButtonAt(mouse.x, mouse.y) : -1; if (hov >= 0) titleSel = hov;   // マウスを乗せたボタンを選ぶ
+  const hov = state === "title" && !touchMode ? titleButtonAt(mouse.x, mouse.y) : -1; if (hov >= 0) titleSel = hov;   // マウスを乗せたボタンを選ぶ
   TITLE_BTN.forEach((btn, i) => paperButton(titleButtonRect(i), btn.label, i === 0 && DEBUG_START ? "デバッグ開始" : btn.sub, titleSel === i));
   ctx.textAlign = "center"; ctx.fillStyle = "#cfd8dc"; ctx.font = "13px sans-serif";
-  ctx.fillText("クリック、または ←→ で選んで Enter", W / 2, 446);
+  ctx.fillText(touchText("ボタンをタップ(横向きで遊んでください)", "クリック、または ←→ で選んで Enter"), W / 2, 446);
   if (MODE !== "normal") { ctx.fillStyle = "#ffd740"; ctx.font = "bold 16px sans-serif"; ctx.fillText(`― ${MODES[MODE].label} ―`, W / 2, 186); }
   if (DEBUG_START) { ctx.fillStyle = "#80d8ff"; ctx.font = "bold 16px sans-serif"; ctx.fillText(`デバッグ: ${fmtTime(DEBUG_START.from)} から開始(ランキングには記録しません)`, W / 2, 476); }
 }

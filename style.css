@@ -1,4 +1,16 @@
 /* TridentWave の見た目(ページ全体とゲーム画面の配置) */
-html, body { margin: 0; height: 100%; background: #0b0d14; overflow: hidden; }
+html, body { margin: 0; height: 100%; background: #0b0d14; overflow: hidden; overscroll-behavior: none; }
 body { display: flex; align-items: center; justify-content: center; font-family: system-ui, "Hiragino Sans", "Yu Gothic", sans-serif; }
-canvas { background: #121624; cursor: none; max-width: 100vw; max-height: 100vh; aspect-ratio: 16 / 9; width: min(100vw, calc(100vh * 16 / 9)); }
+canvas { background: #121624; cursor: none; max-width: 100vw; max-height: 100vh; aspect-ratio: 16 / 9; width: min(100vw, calc(100vh * 16 / 9));
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+@supports (height: 100dvh) {   /* スマホ: アドレスバーの分を除いた高さに合わせる */
+  canvas { max-height: 100dvh; width: min(100vw, calc(100dvh * 16 / 9)); }
+}
+
+/* スマホを縦向きにしているときは、横向きにするよう案内する */
+#rotate { display: none; position: fixed; inset: 0; z-index: 20; background: #0b0d14; color: #fff3dc;
+  flex-direction: column; align-items: center; justify-content: center; gap: 16px; font-size: 20px; font-weight: bold; text-align: center; }
+#rotate div { font-size: 56px; }
+@media (orientation: portrait) and (pointer: coarse) {
+  #rotate { display: flex; }
+}

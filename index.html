@@ -2,12 +2,15 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>TridentWave</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="game" width="960" height="540"></canvas>
+<div id="rotate"><div>📱↻</div>横向きにして遊んでください</div>
 <!-- 読み込む順番が大事: 設定(config.js)を先に、ゲーム本体(game.js)を後に -->
 <script src="config.js"></script>
 <script src="game.js"></script>
